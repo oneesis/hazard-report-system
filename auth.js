@@ -62,7 +62,8 @@ function requireLogin(){
   if (!getCurrentUser() || !token || isTokenExpired(token)) {
     _lsRm("hazard_user");
     _lsRm("hazard_token");
-    window.location.href = "login.html";
+    // Belum login → langsung SSO ONEESIS, lalu kembali ke halaman ini. login.html tetap ada (manual).
+    window.location.href = "/sso/mulai?next=" + encodeURIComponent(location.pathname + location.search);
     return;
   }
   // Gate email: hanya bila server menandai email_required (layanan email aktif
@@ -86,7 +87,7 @@ function logout(){
   }
   _lsRm("hazard_user");
   _lsRm("hazard_token");
-  window.location.href = "login.html";
+  window.location.href = "https://oneesis-portal.vercel.app/logout"; // tutup juga sesi ONEESIS
 }
 
 // Global toast — works on any page; pages with their own showToast will override this.

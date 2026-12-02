@@ -1123,7 +1123,11 @@ async function login(sheets, nik, password, ip) {
   // Password dianggap lemah jika masih plaintext (belum di-hash) ATAU termasuk daftar password umum
   const isPlaintext = !/^\$2[aby]\$/.test(storedPw);
   const forceChange = isPlaintext || isWeakPassword(password);
+  return hasilMasuk(user, forceChange);
+}
 
+// Respons login sukses (tanpa token) — dipakai login password & SSO ONEESIS.
+function hasilMasuk(user, forceChange) {
   const email = String(user['EMAIL'] || '').trim();
   const emailVerified = !!String(user['EMAIL_VERIFIED_AT'] || '').trim();
   // Gate email HANYA aktif bila layanan email sudah dikonfigurasi (GMAIL_* env),
@@ -3149,6 +3153,94 @@ async function cronAlurLaporan({ dry = false, batasMs = 45000 } = {}) {
 // Dipakai api/cron-kuis-st.js (cron harian).
 const cronKuisST = () => kirimNotifKuisST(getClients().sheets);
 
+// ===== SSO ONEESIS =====
+// Spesifikasi: oneesis-home/docs/prompt-sso-aplikasi.md (Tahap B). Login NRP/SID + password
+// lama tetap ada (login.html). Tiket ES256 diverifikasi dengan kunci publik dari JWKS ONEESIS
+// (crypto bawaan Node + jsonwebtoken yang sudah ada — tanpa dependency baru).
+const SSO = {
+  ONEESIS: 'https://oneesis-portal.vercel.app', // issuer tiket (tetap, walau portal kini oneesis.vercel.app)
+  CLIENT_ID: 'one-sap',
+  CALLBACK: 'https://sap-ebl.vercel.app/sso/callback',
+};
+const POLA_HALAMAN = /^\/[\w\-\/]*\.html(\?[^#]*)?$/; // tujuan setelah login: hanya halaman .html di sini
+let _jwksCache = null; // { at, keys }
+
+async function _kunciOneesis(kid) {
+  if (!_jwksCache || Date.now() - _jwksCache.at > 3600000 || !_jwksCache.keys.some((k) => k.kid === kid)) {
+    const r = await fetch(`${SSO.ONEESIS}/.well-known/jwks.json`);
+    if (!r.ok) throw new Error('JWKS ONEESIS tidak bisa diambil');
+    _jwksCache = { at: Date.now(), keys: (await r.json()).keys || [] };
+  }
+  const jwk = _jwksCache.keys.find((k) => k.kid === kid);
+  if (!jwk) throw new Error('Kunci tiket tidak dikenal');
+  return require('crypto').createPublicKey({ key: jwk, format: 'jwk' });
+}
+
+function _cookie(req, nama) {
+  const m = String(req.headers.cookie || '').match(new RegExp('(?:^|; )' + nama + '=([^;]*)'));
+  return m ? decodeURIComponent(m[1]) : '';
+}
+
+function _halamanSso(res, status, isiScript, pesan) {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  return res.status(status).send(`<!doctype html><html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>ONE-SAP</title></head>
+<body style="font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0">
+<main style="max-width:420px;padding:24px;text-align:center">${pesan}</main>
+${isiScript ? `<script>${isiScript}</script>` : ''}</body></html>`);
+}
+
+async function ssoOneesis(req, res, sheets) {
+  const aman = process.env.VERCEL ? '; Secure' : '';
+  if (req.query.sso === 'mulai') {
+    const state = require('crypto').randomBytes(32).toString('base64url');
+    const next = String(req.query.next || '');
+    const tujuan = POLA_HALAMAN.test(next) ? next : '/index-home.html';
+    res.setHeader('Set-Cookie', [
+      `sso_state=${state}; Path=/; HttpOnly; SameSite=Lax; Max-Age=300${aman}`,
+      `sso_next=${encodeURIComponent(tujuan)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=300${aman}`,
+    ]);
+    const q = new URLSearchParams({ client_id: SSO.CLIENT_ID, redirect_uri: SSO.CALLBACK, state });
+    res.setHeader('Location', `${SSO.ONEESIS}/sso/authorize?${q}`);
+    return res.status(302).end();
+  }
+
+  // callback
+  const gagal = (pesan) => _halamanSso(res, 400, '',
+    `<p>${pesan}</p><p><a href="/sso/mulai">Coba lagi</a> · <a href="/login.html">Login manual</a></p>`);
+  const state = _cookie(req, 'sso_state');
+  const tujuan = _cookie(req, 'sso_next');
+  res.setHeader('Set-Cookie', [`sso_state=; Path=/; Max-Age=0${aman}`, `sso_next=; Path=/; Max-Age=0${aman}`]);
+  if (!state || req.query.state !== state) return gagal('Sesi masuk lewat ONEESIS kedaluwarsa.');
+
+  let payload;
+  try {
+    const ticket = String(req.query.ticket || '');
+    const kid = jwt.decode(ticket, { complete: true })?.header?.kid;
+    payload = jwt.verify(ticket, await _kunciOneesis(kid), {
+      algorithms: ['ES256'], issuer: SSO.ONEESIS, audience: SSO.CLIENT_ID, maxAge: '60s',
+    });
+  } catch { return gagal('Tiket ONEESIS tidak sah.'); }
+  if (payload.tipe !== 'karyawan') return gagal('ONE-SAP hanya untuk akun karyawan.');
+
+  // Karyawan tanpa NRP dikenali lewat SID (klaim `sid`).
+  let user = await _karyawanByNik(sheets, payload.sub);
+  if (!user && payload.sid) user = await _karyawanByNik(sheets, await _nikLogin(payload.sid));
+  if (!user || normalizeRole(user['ROLE']) === 'DELETED') return gagal('Akun Anda tidak ditemukan atau sudah tidak aktif.');
+
+  const hasil = hasilMasuk(user, !/^\$2[aby]\$/.test(String(user['PASSWORD'] || '')));
+  const token = issueToken(hasil.user);
+  const tujuanAkhir = hasil.need_email ? '/email-daftar.html' : (POLA_HALAMAN.test(tujuan) ? tujuan : '/index-home.html');
+  // JSON di dalam <script>: escape "<" supaya data tidak bisa menutup tag script.
+  const data = JSON.stringify({ user: hasil.user, token, force: !!hasil.force_change_password, tujuan: tujuanAkhir }).replace(/</g, '\\u003c');
+  return _halamanSso(res, 200, `
+    var d = ${data};
+    try { localStorage.setItem('hazard_user', JSON.stringify(d.user)); localStorage.setItem('hazard_token', d.token); } catch (e) {}
+    try { if (d.force) sessionStorage.setItem('onesap_force_pw', '1'); } catch (e) {}
+    location.replace(d.tujuan);`, '<p>Memproses login ONEESIS…</p>');
+}
+
 module.exports = async (req, res) => {
   try {
     // CORS preflight — kiosk quiz-she (origin lain) memanggil endpoint email OTP
@@ -3162,6 +3254,10 @@ module.exports = async (req, res) => {
     }
 
     const { sheets } = getClients();
+
+    if (req.method === 'GET' && (req.query.sso === 'mulai' || req.query.sso === 'callback')) {
+      return await ssoOneesis(req, res, sheets);
+    }
 
     if (req.method === 'GET') {
       const { action, type } = req.query;

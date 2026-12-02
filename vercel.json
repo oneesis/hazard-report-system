@@ -1,7 +1,11 @@
 {
   "regions": ["sin1"],
   "redirects": [
-    { "source": "/", "destination": "/login.html", "permanent": false }
+    { "source": "/", "destination": "/index-home.html", "permanent": false }
+  ],
+  "rewrites": [
+    { "source": "/sso/mulai", "destination": "/api?sso=mulai" },
+    { "source": "/sso/callback", "destination": "/api?sso=callback" }
   ],
   "headers": [
     {
