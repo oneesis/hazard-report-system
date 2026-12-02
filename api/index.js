@@ -3158,7 +3158,8 @@ const cronKuisST = () => kirimNotifKuisST(getClients().sheets);
 // lama tetap ada (login.html). Tiket ES256 diverifikasi dengan kunci publik dari JWKS ONEESIS
 // (crypto bawaan Node + jsonwebtoken yang sudah ada — tanpa dependency baru).
 const SSO = {
-  ONEESIS: 'https://oneesis-portal.vercel.app', // issuer tiket (tetap, walau portal kini oneesis.vercel.app)
+  ONEESIS: 'https://oneesis.vercel.app', // alamat portal: authorize, JWKS
+  ISSUER: 'https://oneesis-portal.vercel.app', // klaim `iss` tiket — tetap, jangan diganti
   CLIENT_ID: 'one-sap',
   CALLBACK: 'https://sap-ebl.vercel.app/sso/callback',
 };
@@ -3219,7 +3220,7 @@ async function ssoOneesis(req, res, sheets) {
     const ticket = String(req.query.ticket || '');
     const kid = jwt.decode(ticket, { complete: true })?.header?.kid;
     payload = jwt.verify(ticket, await _kunciOneesis(kid), {
-      algorithms: ['ES256'], issuer: SSO.ONEESIS, audience: SSO.CLIENT_ID, maxAge: '60s',
+      algorithms: ['ES256'], issuer: SSO.ISSUER, audience: SSO.CLIENT_ID, maxAge: '60s',
     });
   } catch { return gagal('Tiket ONEESIS tidak sah.'); }
   if (payload.tipe !== 'karyawan') return gagal('ONE-SAP hanya untuk akun karyawan.');

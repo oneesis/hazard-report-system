@@ -1,4 +1,4 @@
-const CACHE_NAME = "onesap-cache-v57";
+const CACHE_NAME = "onesap-cache-v58";
 const ASSETS_TO_CACHE = [
   "./",
   "./index-home.html",

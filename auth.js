@@ -87,7 +87,7 @@ function logout(){
   }
   _lsRm("hazard_user");
   _lsRm("hazard_token");
-  window.location.href = "https://oneesis-portal.vercel.app/logout"; // tutup juga sesi ONEESIS
+  window.location.href = "https://oneesis.vercel.app/logout"; // tutup juga sesi ONEESIS
 }
 
 // Global toast — works on any page; pages with their own showToast will override this.
