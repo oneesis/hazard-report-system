@@ -3807,6 +3807,7 @@ module.exports = async (req, res) => {
               SELECT data->>'akhir' AS akhir, data->>'tautan' AS tautan
               FROM sm."JadwalCuti"
               WHERE nik = ${nik} AND coalesce(data->>'onsite', '') <> 'ya' AND coalesce(data->>'tautan', '') <> ''
+                AND coalesce(data->>'status', '') <> 'batal' -- cuti dibatalkan (SISTER MINER 2026-12-07)
                 AND (data->>'akhir')::date < ${today}::date
                 AND (data->>'akhir')::date >= ${today}::date - 15
               ORDER BY data->>'akhir' DESC LIMIT 1`;
@@ -3825,7 +3826,8 @@ module.exports = async (req, res) => {
           try { for (const r of await sql`SELECT nik, kode FROM roster_harian WHERE tanggal = ${tgl}::date`) roster[r.nik] = r.kode; } catch {}
           try {
             for (const r of await sql`SELECT nik, data->>'awal' AS awal, data->>'akhir' AS akhir FROM sm."JadwalCuti"
-              WHERE (data->>'awal')::date <= ${tgl}::date AND (data->>'akhir')::date >= ${tgl}::date`) cuti[r.nik] = { awal: r.awal, akhir: r.akhir };
+              WHERE (data->>'awal')::date <= ${tgl}::date AND (data->>'akhir')::date >= ${tgl}::date
+                AND coalesce(data->>'status', '') <> 'batal'`) cuti[r.nik] = { awal: r.awal, akhir: r.akhir };
           } catch {}
           result = { status: 'success', data: { tanggal: tgl, roster, cuti } };
           break;
