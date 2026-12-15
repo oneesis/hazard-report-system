@@ -244,6 +244,14 @@ function updateLmKpi(list = lmReports) {
   set('tabCountOpen',     nOpen);
   set('tabCountProgress', nProgress);
   set('tabCountOverdue',  nOverdue);
+  set('tabCountSemua',    list.length);
+  set('tabCountRisiko',   list.filter(r => /TINGGI|EKSTREM|HIGH/.test(getRiskLevel(r).toUpperCase())).length);
+
+  // Jumlah filter lanjutan yang aktif, tampil di tombol Filter
+  const nFilter = ['statusFilter','typeFilter','deptFilter','slaFilter','dateRange']
+    .filter(id => (document.getElementById(id)?.value || '').trim()).length;
+  const fc = document.getElementById('filterCount');
+  if (fc) { fc.textContent = nFilter; fc.hidden = !nFilter; }
 }
 
 function renderLmCards() {
