@@ -203,6 +203,8 @@ function lmRender() {
     return true;
   });
 
+  const lmBase = lmFiltered; // hasil filter sebelum tab — dasar angka KPI & tab
+
   // Tab filter applied on top
   if (lmActiveTab === 'open') {
     lmFiltered = lmFiltered.filter(r => (r.status_perbaikan || 'OPEN') === 'OPEN');
@@ -223,23 +225,25 @@ function lmRender() {
     return da - db;
   });
 
-  updateLmKpi();
+  updateLmKpi(lmBase);
   renderLmCards();
 }
 
-function updateLmKpi() {
+function updateLmKpi(list = lmReports) {
   const set = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
-  // KPI uses all lmReports (not filtered) for overview
-  set('kpiTotal',    lmReports.length);
-  set('kpiOpen',     lmReports.filter(r => (r.status_perbaikan || 'OPEN') === 'OPEN').length);
-  set('kpiProgress', lmReports.filter(r => r.status_perbaikan === 'PROGRESS').length);
-  set('kpiClosed',   lmReports.filter(r => r.status_perbaikan === 'CLOSED').length);
-  set('kpiOverdue',  lmReports.filter(r => slaDays(r) !== null && slaDays(r) < 0 && r.status_perbaikan !== 'CLOSED').length);
+  // KPI & tab mengikuti filter aktif (pencarian, status, jenis, dept, SLA, tanggal)
+  const nOpen     = list.filter(r => (r.status_perbaikan || 'OPEN') === 'OPEN').length;
+  const nProgress = list.filter(r => r.status_perbaikan === 'PROGRESS').length;
+  const nOverdue  = list.filter(r => slaDays(r) !== null && slaDays(r) < 0 && r.status_perbaikan !== 'CLOSED').length;
+  set('kpiTotal',    list.length);
+  set('kpiOpen',     nOpen);
+  set('kpiProgress', nProgress);
+  set('kpiClosed',   list.filter(r => r.status_perbaikan === 'CLOSED').length);
+  set('kpiOverdue',  nOverdue);
 
-  // Tab counts
-  set('tabCountOpen',     lmReports.filter(r => (r.status_perbaikan || 'OPEN') === 'OPEN').length);
-  set('tabCountProgress', lmReports.filter(r => r.status_perbaikan === 'PROGRESS').length);
-  set('tabCountOverdue',  lmReports.filter(r => slaDays(r) !== null && slaDays(r) < 0 && r.status_perbaikan !== 'CLOSED').length);
+  set('tabCountOpen',     nOpen);
+  set('tabCountProgress', nProgress);
+  set('tabCountOverdue',  nOverdue);
 }
 
 function renderLmCards() {
