@@ -12,7 +12,20 @@ async function initLaporan() {
   try {
     const user = getCurrentUser();
     lmReports = await fetchAllReports();
+    _lmScope(user);
+    window.__reportsCache = lmReports;
+    populateDeptFilter();
+    _lmRestoreFilter(); // #6 — restore filter sebelumnya
+    lmRender();
+    wireFilters();
+  } catch (e) {
+    const el = document.getElementById('reportCardList');
+    if (el) el.innerHTML = `<div class="lm-empty"><i class="fa-solid fa-triangle-exclamation"></i><p>Gagal memuat data. ${escapeHTML(e.message || '')}</p></div>`;
+  }
+}
 
+// Non-Super Admin hanya melihat laporan perusahaannya / yang ia jadi PIC
+function _lmScope(user) {
     if (!isSuperAdminRole(user?.role)) {
       const myPerusahaan = String(user?.perusahaan || '').trim().toLowerCase();
       const myNama = String(user?.nama || '').trim().toLowerCase();
@@ -26,36 +39,29 @@ async function initLaporan() {
                (myNik  && rNikPic === myNik);
       });
     }
-
-    window.__reportsCache = lmReports;
-    populateDeptFilter();
-    _lmRestoreFilter(); // #6 — restore filter sebelumnya
-    lmRender();
-    wireFilters();
-  } catch (e) {
-    const el = document.getElementById('reportCardList');
-    if (el) el.innerHTML = `<div class="lm-empty"><i class="fa-solid fa-triangle-exclamation"></i><p>Gagal memuat data. ${escapeHTML(e.message || '')}</p></div>`;
-  }
 }
 
+const _lmPerusahaan = r => String(r.perusahaan || r.company || '').trim();
+
+// Isi ulang opsi Dept & Perusahaan dari data (aman dipanggil berulang saat Refresh)
 function populateDeptFilter() {
-  const sel = document.getElementById('deptFilter');
-  if (!sel) return;
-  const depts = [...new Set(
-    lmReports.map(r => (r.departemen || r.department || '').trim()).filter(Boolean)
-  )].sort();
-  depts.forEach(d => {
-    const opt = document.createElement('option');
-    opt.value = d; opt.textContent = d;
-    sel.appendChild(opt);
-  });
+  const fill = (id, getVal) => {
+    const sel = document.getElementById(id);
+    if (!sel) return;
+    const keep = sel.value;
+    while (sel.options.length > 1) sel.remove(1);
+    [...new Set(lmReports.map(getVal).filter(Boolean))].sort().forEach(v => sel.add(new Option(v, v)));
+    sel.value = keep;
+  };
+  fill('deptFilter', r => (r.departemen || r.department || '').trim());
+  fill('perusahaanFilter', _lmPerusahaan);
 }
 
 const _LM_FILTER_KEY = () => 'lm_filter_' + (getCurrentUser()?.nik || 'guest');
 function _lmSaveFilter() {
   try {
     const state = {};
-    ['searchInput','statusFilter','typeFilter','deptFilter','slaFilter','dateRange','sortSelect']
+    ['searchInput','statusFilter','typeFilter','perusahaanFilter','deptFilter','slaFilter','dateRange','sortSelect']
       .forEach(id => { const el = document.getElementById(id); if (el) state[id] = el.value; });
     sessionStorage.setItem(_LM_FILTER_KEY(), JSON.stringify(state));
   } catch {}
@@ -71,7 +77,7 @@ function _lmRestoreFilter() {
 }
 
 function wireFilters() {
-  ['searchInput','statusFilter','typeFilter','deptFilter','slaFilter','dateRange'].forEach(id => {
+  ['searchInput','statusFilter','typeFilter','perusahaanFilter','deptFilter','slaFilter','dateRange'].forEach(id => {
     document.getElementById(id)?.addEventListener('change', () => { lmPage = 1; _lmSaveFilter(); lmRender(); });
     document.getElementById(id)?.addEventListener('input',  () => { lmPage = 1; _lmSaveFilter(); lmRender(); });
   });
@@ -81,6 +87,7 @@ function wireFilters() {
     const el = document.getElementById('reportCardList');
     if (el) el.innerHTML = '<div class="lm-loading"><i class="fa-solid fa-spinner fa-spin"></i> Memuat...</div>';
     lmReports = await fetchAllReports();
+    _lmScope(getCurrentUser());
     window.__reportsCache = lmReports;
     populateDeptFilter();
     lmPage = 1; lmRender();
@@ -170,6 +177,7 @@ function lmRender() {
   const status  = document.getElementById('statusFilter')?.value || '';
   const type    = document.getElementById('typeFilter')?.value || '';
   const dept    = document.getElementById('deptFilter')?.value || '';
+  const pers    = document.getElementById('perusahaanFilter')?.value || '';
   const sla     = document.getElementById('slaFilter')?.value || '';
   const dateVal = (document.getElementById('dateRange')?.value || '').trim();
   const sortVal = document.getElementById('sortSelect')?.value || 'due_asc';
@@ -191,6 +199,7 @@ function lmRender() {
     if (status && rStatus !== status) return false;
     if (type   && getReportType(r) !== type) return false;
     if (dept   && rDept !== dept) return false;
+    if (pers   && _lmPerusahaan(r) !== pers) return false;
     if (sla === 'overdue' && (rStatus === 'CLOSED' || days === null || days >= 0)) return false;
     if (sla === 'warning' && (rStatus === 'CLOSED' || days === null || days < 0 || days > 3)) return false;
     if (sla === 'ok'      && (rStatus === 'CLOSED' || days === null || days <= 3)) return false;
@@ -248,7 +257,7 @@ function updateLmKpi(list = lmReports) {
   set('tabCountRisiko',   list.filter(r => /TINGGI|EKSTREM|HIGH/.test(getRiskLevel(r).toUpperCase())).length);
 
   // Jumlah filter lanjutan yang aktif, tampil di tombol Filter
-  const nFilter = ['statusFilter','typeFilter','deptFilter','slaFilter','dateRange']
+  const nFilter = ['statusFilter','typeFilter','perusahaanFilter','deptFilter','slaFilter','dateRange']
     .filter(id => (document.getElementById(id)?.value || '').trim()).length;
   const fc = document.getElementById('filterCount');
   if (fc) { fc.textContent = nFilter; fc.hidden = !nFilter; }

@@ -310,8 +310,9 @@
 
 /* Detail button */
 .lm-detail-btn {
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  width: 100%; height: 40px; box-sizing: border-box;
+  padding: 0 14px; border-radius: 10px; cursor: pointer;
   font-size: .8rem; font-weight: 700;
   background: #003087; color: #fff; border: none;
   transition: background .15s; white-space: nowrap; margin-top: auto;
@@ -397,7 +398,7 @@
     border-top: 1px solid #f1f5f9 !important; background: #f8fafc;
   }
   .lm-card-right .lm-sla-bar-wrap { flex: 1 1 100%; order: 3; }
-  .lm-card-right .lm-detail-btn { margin-left: auto; order: 4; }
+  .lm-card-right .lm-detail-btn { flex: 1 1 100%; order: 4; }
 
   .lm-card-id { font-size: .9rem; word-break: break-all; margin-bottom: 6px; }
   .lm-card-location { font-size: .8rem; margin-bottom: 4px; }
@@ -408,7 +409,7 @@
   .lm-card-due-date { font-size: .9rem; }
   .lm-card .sla-badge { font-size: .72rem; padding: 4px 8px; white-space: normal; }
   .lm-bar-pct { font-size: .75rem; }
-  .lm-detail-btn { font-size: .82rem; padding: 9px 14px; min-height: 40px; }
+  .lm-detail-btn { font-size: .82rem; }
 
   .lm-card-list { overflow-x: hidden; }
 }
