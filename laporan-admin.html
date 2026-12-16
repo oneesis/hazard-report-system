@@ -139,13 +139,21 @@
           <i class="fa-solid fa-calendar-days lm-cal-icon"></i>
           <input type="text" id="dateRange" class="lm-date-input" placeholder="Dari - Sampai" autocomplete="off">
         </div>
-        <select id="statusFilter" class="lm-select"><option value="">Semua Status</option><option value="OPEN">OPEN</option><option value="PROGRESS">PROGRESS</option><option value="CLOSED">CLOSED</option></select>
-        <select id="typeFilter" class="lm-select"><option value="">Semua Jenis</option><option value="HAZARD">Hazard</option><option value="INSPECTION">Inspeksi</option></select>
-        <select id="perusahaanFilter" class="lm-select"><option value="">Semua Perusahaan</option></select>
-        <select id="deptFilter" class="lm-select"><option value="">Semua Dept</option></select>
-        <select id="picFilter" class="lm-select" aria-label="Filter PIC"><option value="">Semua PIC</option></select>
-        <select id="pelaporFilter" class="lm-select" aria-label="Filter pelapor"><option value="">Semua Pelapor</option></select>
-        <select id="slaFilter" class="lm-select"><option value="">Semua SLA</option><option value="overdue">Overdue</option><option value="warning">Warning (≤3 hari)</option><option value="ok">On Track</option></select>
+        <select id="statusFilter" class="lm-select" aria-label="Filter status"><option value="">Semua Status</option><option value="OPEN">OPEN</option><option value="PROGRESS">PROGRESS</option><option value="CLOSED">CLOSED</option></select>
+        <select id="typeFilter" class="lm-select" aria-label="Filter jenis"><option value="">Semua Jenis</option><option value="HAZARD">Hazard</option><option value="INSPECTION">Inspeksi</option></select>
+        <select id="slaFilter" class="lm-select" aria-label="Filter SLA"><option value="">Semua SLA</option><option value="overdue">Overdue</option><option value="warning">Warning (≤3 hari)</option><option value="ok">On Track</option></select>
+        <div class="lm-filter-group">
+          <span class="lm-filter-group-label"><i class="fa-solid fa-user-pen"></i> Pelapor</span>
+          <select id="perusahaanFilter" class="lm-select" aria-label="Perusahaan pelapor"><option value="">Semua Perusahaan</option></select>
+          <select id="deptFilter" class="lm-select" aria-label="Departemen pelapor"><option value="">Semua Dept</option></select>
+          <select id="pelaporFilter" class="lm-select" aria-label="Nama pelapor"><option value="">Semua Pelapor</option></select>
+        </div>
+        <div class="lm-filter-group">
+          <span class="lm-filter-group-label"><i class="fa-solid fa-user-tie"></i> PIC</span>
+          <select id="persPicFilter" class="lm-select" aria-label="Perusahaan PIC"><option value="">Semua Perusahaan</option></select>
+          <select id="deptPicFilter" class="lm-select" aria-label="Departemen PIC"><option value="">Semua Dept</option></select>
+          <select id="picFilter" class="lm-select" aria-label="Nama PIC"><option value="">Semua PIC</option></select>
+        </div>
       </div>
 
       <!-- SORT ROW -->

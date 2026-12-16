@@ -16,6 +16,7 @@ async function initLaporan() {
     window.__reportsCache = lmReports;
     populateDeptFilter();
     _lmRestoreFilter(); // #6 — restore filter sebelumnya
+    populateDeptFilter(); // terapkan jenjang setelah nilai dipulihkan
     lmRender();
     wireFilters();
   } catch (e) {
@@ -43,29 +44,42 @@ function _lmScope(user) {
 
 const _lmPerusahaan = r => String(r.perusahaan || r.company || '').trim();
 const _lmPic        = r => String(r.nama_pic || '').trim();
+const _lmDept       = r => String(r.departemen || r.department || '').trim();
+const _lmPersPic    = r => String(r.perusahaan_pic || '').trim();
+const _lmDeptPic    = r => String(r.departemen_pic || '').trim();
 const _lmPelapor    = r => String(r.nama || '').trim();
 
-// Isi ulang opsi Dept & Perusahaan dari data (aman dipanggil berulang saat Refresh)
+// Isi ulang opsi filter dari data, berjenjang: Perusahaan → Dept → orang (pelapor & PIC masing-masing).
+// Pilihan hilir yang tak ada lagi di daftar baru otomatis kembali ke "Semua". Aman dipanggil berulang.
+const _LM_CASCADE = ['perusahaanFilter','deptFilter','persPicFilter','deptPicFilter'];
 function populateDeptFilter() {
-  const fill = (id, getVal) => {
+  const val = id => document.getElementById(id)?.value || '';
+  const fill = (id, rows, getVal) => {
     const sel = document.getElementById(id);
     if (!sel) return;
     const keep = sel.value;
     while (sel.options.length > 1) sel.remove(1);
-    [...new Set(lmReports.map(getVal).filter(Boolean))].sort().forEach(v => sel.add(new Option(v, v)));
-    sel.value = keep;
+    [...new Set(rows.map(getVal).filter(Boolean))].sort().forEach(v => sel.add(new Option(v, v)));
+    sel.value = keep; // tak ada di opsi → '' (Semua)
   };
-  fill('deptFilter', r => (r.departemen || r.department || '').trim());
-  fill('perusahaanFilter', _lmPerusahaan);
-  fill('picFilter', _lmPic);
-  fill('pelaporFilter', _lmPelapor);
+  const by = (rows, id, getVal) => { const v = val(id); return v ? rows.filter(r => getVal(r) === v) : rows; };
+
+  fill('perusahaanFilter', lmReports, _lmPerusahaan);
+  const pPers = by(lmReports, 'perusahaanFilter', _lmPerusahaan);
+  fill('deptFilter', pPers, _lmDept);
+  fill('pelaporFilter', by(pPers, 'deptFilter', _lmDept), _lmPelapor);
+
+  fill('persPicFilter', lmReports, _lmPersPic);
+  const cPers = by(lmReports, 'persPicFilter', _lmPersPic);
+  fill('deptPicFilter', cPers, _lmDeptPic);
+  fill('picFilter', by(cPers, 'deptPicFilter', _lmDeptPic), _lmPic);
 }
 
 const _LM_FILTER_KEY = () => 'lm_filter_' + (getCurrentUser()?.nik || 'guest');
 function _lmSaveFilter() {
   try {
     const state = {};
-    ['searchInput','statusFilter','typeFilter','perusahaanFilter','deptFilter','picFilter','pelaporFilter','slaFilter','dateRange','sortSelect']
+    ['searchInput','statusFilter','typeFilter','perusahaanFilter','deptFilter','pelaporFilter','persPicFilter','deptPicFilter','picFilter','slaFilter','dateRange','sortSelect']
       .forEach(id => { const el = document.getElementById(id); if (el) state[id] = el.value; });
     sessionStorage.setItem(_LM_FILTER_KEY(), JSON.stringify(state));
   } catch {}
@@ -81,8 +95,11 @@ function _lmRestoreFilter() {
 }
 
 function wireFilters() {
-  ['searchInput','statusFilter','typeFilter','perusahaanFilter','deptFilter','picFilter','pelaporFilter','slaFilter','dateRange'].forEach(id => {
-    document.getElementById(id)?.addEventListener('change', () => { lmPage = 1; _lmSaveFilter(); lmRender(); });
+  ['searchInput','statusFilter','typeFilter','perusahaanFilter','deptFilter','pelaporFilter','persPicFilter','deptPicFilter','picFilter','slaFilter','dateRange'].forEach(id => {
+    document.getElementById(id)?.addEventListener('change', () => {
+      if (_LM_CASCADE.includes(id)) populateDeptFilter();
+      lmPage = 1; _lmSaveFilter(); lmRender();
+    });
     document.getElementById(id)?.addEventListener('input',  () => { lmPage = 1; _lmSaveFilter(); lmRender(); });
   });
   document.getElementById('sortSelect')?.addEventListener('change', () => { lmPage = 1; _lmSaveFilter(); lmRender(); });
@@ -183,6 +200,8 @@ function lmRender() {
   const dept    = document.getElementById('deptFilter')?.value || '';
   const pers    = document.getElementById('perusahaanFilter')?.value || '';
   const pic     = document.getElementById('picFilter')?.value || '';
+  const persPic = document.getElementById('persPicFilter')?.value || '';
+  const deptPic = document.getElementById('deptPicFilter')?.value || '';
   const pelapor = document.getElementById('pelaporFilter')?.value || '';
   const sla     = document.getElementById('slaFilter')?.value || '';
   const dateVal = (document.getElementById('dateRange')?.value || '').trim();
@@ -206,6 +225,8 @@ function lmRender() {
     if (type   && getReportType(r) !== type) return false;
     if (dept   && rDept !== dept) return false;
     if (pers   && _lmPerusahaan(r) !== pers) return false;
+    if (persPic && _lmPersPic(r) !== persPic) return false;
+    if (deptPic && _lmDeptPic(r) !== deptPic) return false;
     if (pic    && _lmPic(r) !== pic) return false;
     if (pelapor && _lmPelapor(r) !== pelapor) return false;
     if (sla === 'overdue' && (rStatus === 'CLOSED' || days === null || days >= 0)) return false;
@@ -265,7 +286,7 @@ function updateLmKpi(list = lmReports) {
   set('tabCountRisiko',   list.filter(r => /TINGGI|EKSTREM|HIGH/.test(getRiskLevel(r).toUpperCase())).length);
 
   // Jumlah filter lanjutan yang aktif, tampil di tombol Filter
-  const nFilter = ['statusFilter','typeFilter','perusahaanFilter','deptFilter','picFilter','pelaporFilter','slaFilter','dateRange']
+  const nFilter = ['statusFilter','typeFilter','perusahaanFilter','deptFilter','pelaporFilter','persPicFilter','deptPicFilter','picFilter','slaFilter','dateRange']
     .filter(id => (document.getElementById(id)?.value || '').trim()).length;
   const fc = document.getElementById('filterCount');
   if (fc) { fc.textContent = nFilter; fc.hidden = !nFilter; }

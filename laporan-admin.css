@@ -161,6 +161,13 @@
   padding: 14px 16px; margin-bottom: 12px;
 }
 .lm-filter-extra.open { display: grid; }
+.lm-filter-group {
+  grid-column: 1 / -1; display: grid; gap: 10px; align-items: center;
+  grid-template-columns: 92px repeat(3, minmax(0, 1fr));
+  padding-top: 10px; border-top: 1px dashed #e2e8f0;
+}
+.lm-filter-group-label { font-size: .78rem; font-weight: 700; color: #475569; display: flex; align-items: center; gap: 6px; }
+.lm-filter-group-label i { color: #307FE2; }
 
 .lm-date-wrap { position: relative; }
 .lm-cal-icon  {
@@ -386,6 +393,8 @@
   /* Filter panel */
   .lm-filter-extra { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 12px; gap: 8px; }
   .lm-filter-extra .lm-date-wrap { grid-column: 1 / -1; }
+  .lm-filter-group { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .lm-filter-group-label, .lm-filter-group .lm-select:last-child { grid-column: 1 / -1; }
 
   /* ── Kartu di HP: bertumpuk (2026-10-12, evaluasi UX U2) ──
      Dulu 3 kolom sempit + viewport zoom 0.6 → teks <10px. Sekarang: info laporan
