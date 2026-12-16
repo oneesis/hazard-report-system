@@ -410,7 +410,7 @@ function updateKPI() {
 
   const openCount     = visibleReports.filter(r => (r.status_perbaikan || "OPEN") === "OPEN").length;
   const progressCount = visibleReports.filter(r => r.status_perbaikan === "PROGRESS").length;
-  const closedCount   = visibleReports.filter(r => r.status_perbaikan === "CLOSED").length;
+  const closedCount   = visibleReports.filter(isClosedReal).length;
 
   set("kpiOpen",     openCount);
   set("kpiProgress", progressCount);
@@ -573,7 +573,7 @@ function renderTablePage() {
           <td>${formatDate(report.timestamp)}</td>
           <td>${report.nama || ""}</td>
           <td>${getDashboardLocation(report)}</td>
-          <td>${getDashboardDescription(report)}</td>
+          <td><div class="td-clamp" title="${escapeHTML(getDashboardDescription(report))}">${escapeHTML(getDashboardDescription(report))}</div></td>
           <td>${report.nama_pic || ""}</td>
           <td><span class="status-badge ${badgeClass}">${status}</span>${overdue ? '<span class="badge-overdue">Overdue</span>' : ''}</td>
           <td>
@@ -896,19 +896,22 @@ function renderModuleSummary(visibleReports) {
   // ── HR stats ──
   const hrOpen     = hrList.filter(r => (r.status_perbaikan || 'OPEN') === 'OPEN').length;
   const hrProgress = hrList.filter(r => (r.status_perbaikan || '') === 'PROGRESS').length;
-  const hrClosed   = hrList.filter(r => (r.status_perbaikan || '') === 'CLOSED').length;
+  const hrClosed   = hrList.filter(isClosedReal).length;
+  const hrTR       = hrList.filter(isTidakRelevan).length;
   const hrOverdue  = hrList.filter(isOverdue).length;
   const hrAvg      = _avgClosingDays(hrList);
 
   _ms('msHrOpen',     hrOpen);
   _ms('msHrProgress', hrProgress);
   _ms('msHrClosed',   hrClosed);
+  _ms('msHrTR',       hrTR);
   _ms('msHrOverdue',  hrOverdue);
   _ms('msHrAvg',      hrAvg > 0 ? hrAvg + ' hr' : '-');
 
   // ── INS stats ──
   const insOpen   = insList.filter(r => (r.status_perbaikan || 'OPEN') === 'OPEN').length;
-  const insClosed = insList.filter(r => (r.status_perbaikan || '') === 'CLOSED').length;
+  const insClosed = insList.filter(isClosedReal).length;
+  const insTR     = insList.filter(isTidakRelevan).length;
   const insOverdue = insList.filter(isOverdue).length;
   const insAvg    = _avgClosingDays(insList);
   const insJenis  = _mostCommon(insList, r => r.inspection_sheet || r.jenis_inspeksi || r.tipe_inspeksi || '-');
@@ -916,9 +919,10 @@ function renderModuleSummary(visibleReports) {
   _ms('msInsTotal',  insList.length);
   _ms('msInsOpen',   insOpen);
   _ms('msInsClosed', insClosed);
+  _ms('msInsTR',     insTR);
   _ms('msInsOverdue',insOverdue);
   _ms('msInsAvg',    insAvg > 0 ? insAvg + ' hr' : '-');
-  _ms('msInsJenis',  insJenis || '-');
+  _ms('msInsJenis',  (_INS_LABELS[insJenis] || insJenis || '-').replace(/^Inspeksi /, '')); // D3: nama, bukan kode INS_xx
 
   // ── SBO stats ──
   const sbo        = visibleSbo();
@@ -948,14 +952,20 @@ function renderModuleSummary(visibleReports) {
   _ms('msSboPctClose',sboPctClose);
 }
 
+// D7: laporan "Ditutup – Tidak Relevan" (tutup massal SA) tidak dihitung sebagai perbaikan selesai.
+const isTidakRelevan = r => String(r?.closing_status || '') === 'tidak_relevan';
+const isClosedReal   = r => (r?.status_perbaikan || '') === 'CLOSED' && !isTidakRelevan(r);
+
 function _ms(id, val) { const el = document.getElementById(id); if (el) el.textContent = val; }
 
 function _avgClosingDays(list) {
-  const closed = list.filter(r => r.status_perbaikan === 'CLOSED' && r.tanggal_closed);
+  // D1: data menyimpan tanggal_closing (dulu dibaca tanggal_closed → selalu "-"). Tidak Relevan dikecualikan.
+  const tglTutup = r => r.tanggal_closing || r.tanggal_closed || '';
+  const closed = list.filter(r => isClosedReal(r) && tglTutup(r));
   if (!closed.length) return 0;
   const sum = closed.reduce((acc, r) => {
     const open = parseReportDate(r);
-    const cls  = new Date(r.tanggal_closed);
+    const cls  = new Date(tglTutup(r));
     if (!open || isNaN(cls)) return acc;
     return acc + (cls - open) / 86400000;
   }, 0);

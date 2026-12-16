@@ -263,8 +263,9 @@ body {
 
 tr.row-overdue td {
   background: rgba(234, 88, 12, 0.05);
-  border-left: 3px solid #ea580c;
 }
+/* D2: garis oranye hanya di tepi kiri baris (dulu di setiap sel → garis vertikal di semua kolom) */
+tr.row-overdue td:first-child { box-shadow: inset 3px 0 0 #ea580c; }
 
 tr.row-overdue:first-child td:first-child { border-top-left-radius: 4px; }
 tr.row-overdue:last-child td:first-child  { border-bottom-left-radius: 4px; }
@@ -3265,10 +3266,23 @@ th[data-sort] {
 /* U13 (2026-10-12): label statistik modul kini 12px — di HP 5 kolom terlalu sempit
    (halaman melebar 417px). Kolom boleh menyusut & pindah ke 3 kolom di layar kecil. */
 .module-stat { min-width: 0; }
-.ms-lbl { overflow-wrap: anywhere; text-align: center; }
+.ms-lbl { overflow-wrap: normal; word-break: normal; hyphens: none; text-align: center; }
 @media (max-width: 430px) {
   .module-stats-grid,
   .module-ins .module-stats-grid,
   .module-sbo .module-stats-grid { grid-template-columns: repeat(3, 1fr); }
   .module-stat.ms-wide { grid-column: span 3; }
 }
+
+/* ── Dashboard D4/D5/D7 (16 Des 2026) ──
+   D4: kotak angka modul dulu 5/4 kolom kaku → label terpotong di tengah kata ("PROGR ESS").
+       Sekarang 3 kolom (sama seperti HP), label tidak dipotong di tengah kata. */
+.module-stats-grid,
+.module-ins .module-stats-grid,
+.module-sbo .module-stats-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.module-stat.ms-wide { grid-column: span 3; }
+.ms-lbl { letter-spacing: .02em; }
+.module-stat.ms-muted { background: #f1f5f9; }
+.module-stat.ms-muted .ms-val { color: #64748b; }
+/* D5: deskripsi panjang dipotong 2 baris (teks lengkap di tooltip & halaman detail) */
+.td-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 320px; line-height: 1.4; }
