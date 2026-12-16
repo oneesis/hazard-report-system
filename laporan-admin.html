@@ -139,7 +139,7 @@
           <i class="fa-solid fa-calendar-days lm-cal-icon"></i>
           <input type="text" id="dateRange" class="lm-date-input" placeholder="Dari - Sampai" autocomplete="off">
         </div>
-        <select id="statusFilter" class="lm-select" aria-label="Filter status"><option value="">Semua Status</option><option value="OPEN">OPEN</option><option value="PROGRESS">PROGRESS</option><option value="CLOSED">CLOSED</option></select>
+        <select id="statusFilter" class="lm-select" aria-label="Filter status"><option value="">Semua Status</option><option value="OPEN">OPEN</option><option value="PROGRESS">PROGRESS</option><option value="CLOSED">CLOSED</option><option value="TIDAK_RELEVAN">Ditutup – Tidak Relevan</option></select>
         <select id="typeFilter" class="lm-select" aria-label="Filter jenis"><option value="">Semua Jenis</option><option value="HAZARD">Hazard</option><option value="INSPECTION">Inspeksi</option></select>
         <select id="slaFilter" class="lm-select" aria-label="Filter SLA"><option value="">Semua SLA</option><option value="overdue">Overdue</option><option value="warning">Warning (≤3 hari)</option><option value="ok">On Track</option></select>
         <div class="lm-filter-group">
@@ -164,6 +164,14 @@
           <option value="date_desc">Terbaru</option>
           <option value="date_asc">Terlama</option>
         </select>
+      </div>
+
+      <!-- AKSI MASSAL: Ditutup – Tidak Relevan (Super Admin) -->
+      <div class="lm-bulk-bar" id="lmBulkBar" hidden>
+        <span id="lmBulkInfo" class="lm-bulk-info"></span>
+        <button type="button" id="lmBulkSemua" class="lm-bulk-link"></button>
+        <button type="button" id="lmBulkBatal" class="lm-bulk-link" hidden>Batal pilih</button>
+        <button type="button" id="lmBulkTutup" class="lm-bulk-tutup" disabled><i class="fa-solid fa-box-archive"></i> Tutup – Tidak Relevan</button>
       </div>
 
       <!-- CARD LIST -->
@@ -277,6 +285,19 @@
 <div id="photoZoomOverlay" class="photo-zoom-overlay">
   <button id="photoZoomClose" class="photo-zoom-close" aria-label="Close">&times;</button>
   <img id="zoomedPhoto" alt="Zoomed photo">
+</div>
+
+<div class="lm-tutup-modal" id="lmTutupModal" hidden role="dialog" aria-modal="true" aria-labelledby="lmTutupJudul">
+  <div class="lm-tutup-box">
+    <h3 id="lmTutupJudul">Tutup <span id="lmTutupJumlah">0</span> laporan – Tidak Relevan</h3>
+    <p>Gunakan untuk laporan yang kondisinya sudah tidak ada, misalnya area kerja sudah berubah. Laporan tidak dihapus: statusnya menjadi <b>Ditutup – Tidak Relevan</b>, eskalasi berhenti, dan alasan tersimpan di riwayat.</p>
+    <label for="lmTutupAlasan">Alasan (wajib)</label>
+    <textarea id="lmTutupAlasan" rows="3" maxlength="300" placeholder="Contoh: Area sudah tidak aktif sejak pemindahan pit, kondisi tidak ada lagi."></textarea>
+    <div class="lm-tutup-aksi">
+      <button type="button" class="btn-secondary" data-tutup-batal>Batal</button>
+      <button type="button" class="btn-primary" id="lmTutupKirim">Tutup laporan</button>
+    </div>
+  </div>
 </div>
 
 <div id="toast" class="toast"></div>

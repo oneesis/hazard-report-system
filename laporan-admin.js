@@ -11,6 +11,7 @@ document.addEventListener('DOMContentLoaded', initLaporan);
 async function initLaporan() {
   try {
     const user = getCurrentUser();
+    _lmBisaTutup = isSuperAdminRole(user?.role);
     lmReports = await fetchAllReports();
     _lmScope(user);
     window.__reportsCache = lmReports;
@@ -42,6 +43,7 @@ function _lmScope(user) {
     }
 }
 
+const _lmTR = r => String(r.closing_status || '') === 'tidak_relevan'; // Ditutup – Tidak Relevan
 const _lmPerusahaan = r => String(r.perusahaan || r.company || '').trim();
 const _lmPic        = r => String(r.nama_pic || '').trim();
 const _lmDept       = r => String(r.departemen || r.department || '').trim();
@@ -117,6 +119,14 @@ function wireFilters() {
   document.getElementById('btnExportCsv')?.addEventListener('click', exportCsv);
 
   // Card click → modal
+  document.getElementById('reportCardList')?.addEventListener('change', e => {
+    const cb = e.target.closest('.lm-pilih');
+    if (!cb) return;
+    cb.checked ? _lmPilih.add(cb.dataset.id) : _lmPilih.delete(cb.dataset.id);
+    cb.closest('.lm-card')?.classList.toggle('lm-card--dipilih', cb.checked);
+    _lmRenderBar();
+  });
+  _lmWireTutup();
   document.getElementById('reportCardList')?.addEventListener('click', e => {
     const btn = e.target.closest('.lm-detail-btn');
     if (!btn) return;
@@ -221,7 +231,9 @@ function lmRender() {
     const rDate   = parseReportDate(r);
     const days    = slaDays(r);
 
-    if (status && rStatus !== status) return false;
+    if (status === 'TIDAK_RELEVAN') { if (!_lmTR(r)) return false; }
+    else if (status === 'CLOSED') { if (rStatus !== 'CLOSED' || _lmTR(r)) return false; }
+    else if (status && rStatus !== status) return false;
     if (type   && getReportType(r) !== type) return false;
     if (dept   && rDept !== dept) return false;
     if (pers   && _lmPerusahaan(r) !== pers) return false;
@@ -276,7 +288,7 @@ function updateLmKpi(list = lmReports) {
   set('kpiTotal',    list.length);
   set('kpiOpen',     nOpen);
   set('kpiProgress', nProgress);
-  set('kpiClosed',   list.filter(r => r.status_perbaikan === 'CLOSED').length);
+  set('kpiClosed',   list.filter(r => r.status_perbaikan === 'CLOSED' && !_lmTR(r)).length); // tanpa Tidak Relevan
   set('kpiOverdue',  nOverdue);
 
   set('tabCountOpen',     nOpen);
@@ -299,6 +311,7 @@ function renderLmCards() {
   if (!lmFiltered.length) {
     container.innerHTML = '<div class="lm-empty"><i class="fa-solid fa-inbox"></i><p>Tidak ada laporan ditemukan</p></div>';
     renderLmPagination();
+    _lmRenderBar();
     return;
   }
 
@@ -331,9 +344,10 @@ function renderLmCards() {
     const typeLabel = escapeHTML(getReportTypeLabel(r));
     const typeCls   = getReportType(r).toLowerCase();
 
-    return `<div class="lm-card ${borderCls}">
+    const bisaPilih = _lmBisaTutup && status !== 'CLOSED';
+    return `<div class="lm-card ${borderCls}${_lmPilih.has(r.id) ? ' lm-card--dipilih' : ''}">
       <div class="lm-card-left">
-        <div class="lm-card-id">${escapeHTML(r.id || '-')}</div>
+        <div class="lm-card-id">${bisaPilih ? `<input type="checkbox" class="lm-pilih" data-id="${escapeHTML(r.id)}" ${_lmPilih.has(r.id) ? 'checked' : ''} aria-label="Pilih ${escapeHTML(r.id)}"> ` : ''}${escapeHTML(r.id || '-')}</div>
         <div class="lm-card-tags">
           <span class="report-type-badge ${typeCls}">${typeLabel}</span>
           ${risk ? `<span class="lm-risk-badge lm-risk--${isHigh ? 'high' : isMed ? 'med' : 'low'}"><i class="fa-solid fa-shield-halved"></i> ${escapeHTML(risk)}</span>` : ''}
@@ -363,7 +377,7 @@ function renderLmCards() {
           <div class="lm-meta-label">SLA PROGRESS <span class="lm-bar-pct">${pct}%</span></div>
           <div class="lm-bar"><div class="lm-bar-fill" style="width:${pct}%;background:${barColor}"></div></div>
         </div>` : ''}
-        <div><span class="status-badge ${statusCls}">${escapeHTML(status)}</span></div>
+        <div>${_lmTR(r) ? `<span class="status-badge lm-status-tr" title="${escapeHTML(r.tutup_tidak_relevan?.alasan || '')}">Ditutup – Tidak Relevan</span>` : `<span class="status-badge ${statusCls}">${escapeHTML(status)}</span>`}</div>
         <button class="lm-detail-btn" data-report-index="${globalIdx}">
           Lihat Detail <i class="fa-solid fa-chevron-right"></i>
         </button>
@@ -372,6 +386,7 @@ function renderLmCards() {
   }).join('');
 
   renderLmPagination();
+  _lmRenderBar();
 }
 
 function renderLmPagination() {
@@ -422,4 +437,51 @@ function exportCsv() {
   a.href = 'data:text/csv;charset=utf-8,﻿' + encodeURIComponent(csv);
   a.download = `laporan_${new Date().toISOString().slice(0,10)}.csv`;
   a.click();
+}
+
+// ── Tutup massal "Ditutup – Tidak Relevan" (Super Admin) ─────────────────────
+// Untuk laporan lama yang kondisinya sudah tidak ada (area kerja berubah). Alasan wajib.
+let _lmBisaTutup = false;
+const _lmPilih = new Set();
+const _lmBelumTutup = () => lmFiltered.filter(r => (r.status_perbaikan || 'OPEN') !== 'CLOSED');
+
+function _lmRenderBar() {
+  const bar = document.getElementById('lmBulkBar');
+  if (!bar) return;
+  const sisa = _lmBelumTutup().length;
+  bar.hidden = !_lmBisaTutup || (!_lmPilih.size && !sisa);
+  document.getElementById('lmBulkInfo').textContent = _lmPilih.size ? `${_lmPilih.size} laporan dipilih` : 'Centang laporan yang kondisinya sudah tidak ada';
+  const semua = document.getElementById('lmBulkSemua');
+  semua.textContent = `Pilih semua hasil filter (${sisa})`;
+  semua.hidden = !sisa;
+  document.getElementById('lmBulkBatal').hidden = !_lmPilih.size;
+  document.getElementById('lmBulkTutup').disabled = !_lmPilih.size;
+}
+
+function _lmWireTutup() {
+  if (!_lmBisaTutup) return;
+  const modal = document.getElementById('lmTutupModal');
+  const alasan = document.getElementById('lmTutupAlasan');
+  document.getElementById('lmBulkSemua')?.addEventListener('click', () => { _lmBelumTutup().forEach(r => _lmPilih.add(r.id)); renderLmCards(); });
+  document.getElementById('lmBulkBatal')?.addEventListener('click', () => { _lmPilih.clear(); renderLmCards(); });
+  document.getElementById('lmBulkTutup')?.addEventListener('click', () => {
+    document.getElementById('lmTutupJumlah').textContent = _lmPilih.size;
+    alasan.value = ''; modal.hidden = false; alasan.focus();
+  });
+  modal.querySelectorAll('[data-tutup-batal]').forEach(b => b.addEventListener('click', () => { modal.hidden = true; }));
+  document.getElementById('lmTutupKirim')?.addEventListener('click', async (e) => {
+    const teks = alasan.value.trim();
+    if (teks.length < 5) { showToast('Alasan wajib diisi (minimal 5 karakter).', 'error'); alasan.focus(); return; }
+    const btn = e.currentTarget; btn.disabled = true;
+    try {
+      const res = await fetch('/api', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'tutupTidakRelevan', data: { ids: [..._lmPilih], alasan: teks } }) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || j.status === 'error') throw new Error(j.message || 'Gagal menutup laporan.');
+      showToast(j.message);
+      modal.hidden = true; _lmPilih.clear();
+      document.getElementById('btnRefresh')?.click(); // muat ulang data
+    } catch (err) { showToast(err.message, 'error'); }
+    finally { btn.disabled = false; }
+  });
 }

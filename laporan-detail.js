@@ -245,6 +245,19 @@ function renderDetail(r) {
   const statusBadge = document.getElementById('dfStatusBadge');
   statusBadge.textContent = STATUS_LABELS[status] || status;
   statusBadge.className   = `status-badge status-${status.toLowerCase()}`;
+  // Ditutup – Tidak Relevan (tutup massal Super Admin): label + alasan
+  const tr = String(r.closing_status || '') === 'tidak_relevan' ? (r.tutup_tidak_relevan || {}) : null;
+  document.getElementById('dfAlasanTRRow')?.remove();
+  if (tr) {
+    statusBadge.textContent = 'Ditutup – Tidak Relevan';
+    statusBadge.className = 'status-badge status-closed';
+    const row = document.createElement('div');
+    row.className = 'detail-field-row'; row.id = 'dfAlasanTRRow';
+    const at = tr.at ? fmt(tr.at) : '';
+    row.innerHTML = `<span>Alasan ditutup</span><strong></strong>`;
+    row.querySelector('strong').textContent = `${tr.alasan || '-'}${tr.oleh ? ` (${tr.oleh}${at ? ', ' + at : ''})` : ''}`;
+    document.getElementById('dfClosingDateRow')?.after(row);
+  }
 
   if (status === 'CLOSED') {
     const closingDate = getReportValue(r, ['tanggal_closing','closing_date','tgl_closing','tanggal_selesai','tgl_selesai'], '');

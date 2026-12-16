@@ -4305,6 +4305,30 @@ module.exports = async (req, res) => {
           result = { status: 'success', message: `Risiko dikoreksi: ${t} (${k} × ${p} = ${skor}).`, tingkat: t };
           break;
         }
+        case 'tutupTidakRelevan': {
+          // Tutup massal laporan lama yang kondisinya sudah tidak ada (area berubah). Status tetap CLOSED
+          // supaya eskalasi/SLA/overdue berhenti; closing_status 'tidak_relevan' membedakannya dari perbaikan nyata.
+          if (!isSuperAdmin(authUser.role)) throw Object.assign(new Error('Hanya SUPER ADMIN.'), { httpStatus: 403 });
+          const d = data || {}, sql = getSql();
+          const ids = [...new Set((Array.isArray(d.ids) ? d.ids : []).map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 1000);
+          const alasan = String(d.alasan || '').trim().slice(0, 300);
+          if (!ids.length) throw new Error('Pilih minimal satu laporan.');
+          if (alasan.length < 5) throw new Error('Alasan wajib diisi (minimal 5 karakter).');
+          const now = new Date().toISOString(), oleh = authUser.nama || authUser.nik || '';
+          let jumlah = 0;
+          for (const tabel of ['hazard_report', 'inspection_report']) {
+            // status_sebelum dibaca dari nilai lama baris (sisi kanan SET memakai nilai sebelum update)
+            const upd = await sql(`UPDATE ${tabel} SET status_perbaikan = 'CLOSED', data = data || jsonb_build_object(
+                'status_perbaikan', 'CLOSED', 'closing_status', 'tidak_relevan', 'tanggal_closing', $2::text,
+                'tutup_tidak_relevan', jsonb_build_object('alasan', $3::text, 'oleh', $4::text, 'at', $2::text,
+                  'status_sebelum', coalesce(status_perbaikan, 'OPEN')))
+              WHERE id = ANY($1::text[]) AND coalesce(status_perbaikan, 'OPEN') <> 'CLOSED' RETURNING id`, [ids, now, alasan, oleh]);
+            jumlah += upd.length;
+          }
+          await sql`DELETE FROM cache_kv WHERE kunci = 'beranda'`.catch(() => {});
+          result = { status: 'success', message: `${jumlah} laporan ditutup – Tidak Relevan.`, jumlah };
+          break;
+        }
         case 'tanggapiPeringatan': {
           // Umpan balik peringatan dini (bahan kalibrasi bobot).
           if (!isAdminOrAbove(authUser.role)) throw Object.assign(new Error('Akses ditolak.'), { httpStatus: 403 });
