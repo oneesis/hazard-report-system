@@ -491,6 +491,8 @@ function renderStDashboard() {
                    fill: true, tension: .35, spanGaps: true, pointRadius: 4, pointBackgroundColor: '#003087' }],
     },
     options: { responsive: true, maintainAspectRatio: false,
+      // ruang untuk label "100%" di atas titik teratas & titik paling kanan (dulu terpotong)
+      layout: { padding: { top: 22, right: 18, left: 8 } },
       plugins: { legend: { display: false },
         datalabels: { formatter: v => v == null ? null : v + '%' },
         tooltip: { callbacks: { label: c => c.parsed.y == null ? ' tidak ada absensi' : ` ${c.parsed.y}% kepatuhan` } } },
