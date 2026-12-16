@@ -18,34 +18,25 @@
   <link rel="preload" as="style" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" onload="this.onload=null;this.rel='stylesheet'">
   <noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"></noscript>
   <style>
-    /* Capaian SAP: sidebar mini (icon-only) di desktop agar tabel lebih lebar */
+    /* Capaian SAP: sidebar mini (icon-only) di desktop agar tabel lebih lebar.
+       Nama menu muncul lewat tooltip bawaan (atribut title dari layout.js), jadi sidebar
+       tetap bisa digulir di layar laptop pendek (dulu overflow:visible → tombol Keluar tak terjangkau). */
     @media (min-width: 769px) {
-      .app-sidebar { width: 56px !important; overflow: visible !important; }
+      .app-sidebar { width: 56px !important; }
       .app-main    { margin-left: 56px !important; }
       .sidebar-brand, .sidebar-section-label,
       .sidebar-user, .sidebar-footer-label { display: none !important; }
-      .sidebar-nav-item { justify-content: center; padding: 12px 0; position: relative; }
+      .sidebar-nav-item { justify-content: center; padding: 12px 0; }
       .sidebar-nav-item i { font-size: 1.1rem; margin: 0; }
-      /* Label jadi tooltip muncul ke kanan saat hover */
-      .sidebar-nav-item span {
-        position: absolute;
-        left: 56px;
-        top: 50%;
-        transform: translateY(-50%);
-        background: #1e293b;
-        color: #f1f5f9;
-        font-size: .78rem;
-        font-weight: 600;
-        white-space: nowrap;
-        padding: 5px 10px;
-        border-radius: 6px;
-        pointer-events: none;
-        opacity: 0;
-        transition: opacity .15s;
-        z-index: 9999;
-        box-shadow: 0 2px 8px rgba(0,0,0,.25);
-      }
-      .sidebar-nav-item:hover span { opacity: 1; }
+      .sidebar-nav-item span { display: none; }
+      /* Kartu pengguna & tombol bawah: dulu nama tersusun huruf per huruf & tombol berlabel
+         meluber menimpa tabel. Mini = ikon saja (label tetap ada di atribut title). */
+      .sidebar-user-card { padding: 10px 0; align-items: center; }
+      .sidebar-user-top { justify-content: center; }
+      .sidebar-user-info, .sb-act-lbl { display: none !important; }
+      .sidebar-user-actions { grid-template-columns: 1fr; gap: 2px; margin-top: 6px; width: 100%; }
+      .sidebar-user-actions .sidebar-logout-btn,
+      .sidebar-user-actions .sb-act-bell { min-height: 38px; padding: 8px 0; }
     }
   </style>
 </head>

@@ -338,6 +338,44 @@ function switchTab(name) {
   if (name === 'general') renderModuleSummary(getVisibleReportsFromCache());
 }
 
+// D9 (16 Des 2026): di HP tabel diganti kartu ringkas (±110 px/kartu). Tabel tetap untuk PC.
+function _renderKartuHp(list, startIdx) {
+  const box = document.getElementById('reportCardsHp');
+  if (!box) return;
+  if (!list.length) { box.innerHTML = '<div class="kh-kosong">Tidak ada data.</div>'; return; }
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const tglPendek = v => { const d = new Date(v); return isNaN(d) ? '' : d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' }); };
+  box.innerHTML = list.map(r => {
+    const isSbo = !!(r.status_observasi || r.id_sbo);
+    const id = isSbo ? (r.id || r.id_sbo || '') : (r.id || '');
+    const status = isSbo ? (r.status_perbaikan || r.status_observasi || 'OPEN') : (r.status_perbaikan || 'OPEN');
+    const tr = isTidakRelevan(r);
+    const stCls = tr ? 'kh-tr' : status === 'OPEN' ? 'kh-open' : status === 'PROGRESS' || status === 'ADA_TEMUAN' ? 'kh-prog' : 'kh-closed';
+    const stLbl = tr ? 'Tidak Relevan' : status;
+    let od = '';
+    if (isOverdue(r)) {
+      const due = new Date(getReportValue(r, ['batas_waktu', 'due_date'], ''));
+      const hari = Math.max(1, Math.round((today - due) / 86400000));
+      od = `<span class="kh-chip kh-od">Overdue ${hari} hr</span>`;
+    }
+    const jenis = isSbo ? 'SBO' : getReportTypeLabel(r);
+    const jenisCls = isSbo ? 'kh-sbo' : getReportType(r) === 'INSPECTION' ? 'kh-ins' : 'kh-hz';
+    const lokasi = isSbo ? (r.lokasi || '-') : getDashboardLocation(r);
+    const desk = isSbo ? (r.nama_pekerjaan || '') : getDashboardDescription(r);
+    const orang = isSbo ? (r.nama_observer || r.nama || '') : (r.nama_pic || '');
+    const tgl = tglPendek(isSbo ? r.tgl_observasi : (r.tanggal_kejadian || r.timestamp));
+    const href = isSbo ? 'sbo.html' : 'laporan-detail.html?id=' + encodeURIComponent(getReportId(r));
+    return `<a class="kh${od ? ' kh--od' : ''}" href="${href}">
+      <div class="kh-atas"><span class="kh-id">${escapeHTML(id)}</span><span class="kh-chip ${jenisCls}">${escapeHTML(jenis)}</span>
+        <span class="kh-kanan"><span class="kh-chip ${stCls}">${escapeHTML(stLbl)}</span>${od}</span></div>
+      <div class="kh-lok">${escapeHTML(lokasi)}</div>
+      ${desk ? `<div class="kh-desk">${escapeHTML(desk)}</div>` : ''}
+      <div class="kh-bawah">${orang ? `<span><i class="fa-solid ${isSbo ? 'fa-user' : 'fa-user-tie'}"></i>${escapeHTML(orang)}</span>` : ''}${tgl ? `<span><i class="fa-regular fa-calendar"></i>${tgl}</span>` : ''}</div>
+      <i class="fa-solid fa-chevron-right kh-go" aria-hidden="true"></i>
+    </a>`;
+  }).join('');
+}
+
 function isOverdue(report) {
   if ((report.status_perbaikan || 'OPEN') === 'CLOSED') return false;
   const due = new Date(getReportValue(report, ['batas_waktu', 'due_date'], ''));
@@ -526,12 +564,14 @@ function renderTablePage() {
 
   if (filteredReports.length === 0) {
     tbody.innerHTML = `<tr><td colspan="9" class="loading-row">Tidak ada data.</td></tr>`;
+    _renderKartuHp([], 0);
     renderPagination();
     return;
   }
 
   const startIdx = (currentPage - 1) * PAGE_SIZE;
   const endIdx = Math.min(startIdx + PAGE_SIZE, filteredReports.length);
+  _renderKartuHp(filteredReports.slice(startIdx, endIdx), startIdx);
 
   tbody.innerHTML = filteredReports.slice(startIdx, endIdx)
     .map((report, localIndex) => {
@@ -889,67 +929,71 @@ function _countByMonth(list) {
 // ── renderModuleSummary ──────────────────────────────────────────────────────
 
 function renderModuleSummary(visibleReports) {
+  // D6 (16 Des 2026): kartu modul = total + batang komposisi status + 3 angka kunci (tinggi seragam).
   const all = visibleReports || [];
   const hrList  = all.filter(r => !isInspectionReport(r));
   const insList = all.filter(r =>  isInspectionReport(r));
+  const now = new Date();
+  const bulanIni = list => list.filter(r => { const d = parseReportDate(r); return d && d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth(); }).length;
+  const pct = (a, b) => b > 0 ? Math.round(a / b * 100) : 0;
+  const statusLaporan = list => ({
+    open:     list.filter(r => (r.status_perbaikan || 'OPEN') === 'OPEN').length,
+    progress: list.filter(r => ['PROGRESS', 'FOLLOWUP'].includes(r.status_perbaikan)).length,
+    closed:   list.filter(isClosedReal).length,
+    tr:       list.filter(isTidakRelevan).length,
+  });
 
-  // ── HR stats ──
-  const hrOpen     = hrList.filter(r => (r.status_perbaikan || 'OPEN') === 'OPEN').length;
-  const hrProgress = hrList.filter(r => (r.status_perbaikan || '') === 'PROGRESS').length;
-  const hrClosed   = hrList.filter(isClosedReal).length;
-  const hrTR       = hrList.filter(isTidakRelevan).length;
-  const hrOverdue  = hrList.filter(isOverdue).length;
-  const hrAvg      = _avgClosingDays(hrList);
+  const hr = statusLaporan(hrList), ins = statusLaporan(insList);
+  const insJenis = _mostCommon(insList, r => r.inspection_sheet || r.jenis_inspeksi || r.tipe_inspeksi || '-');
+  const hrAvg = _avgClosingDays(hrList), insAvg = _avgClosingDays(insList);
 
-  _ms('msHrOpen',     hrOpen);
-  _ms('msHrProgress', hrProgress);
-  _ms('msHrClosed',   hrClosed);
-  _ms('msHrTR',       hrTR);
-  _ms('msHrOverdue',  hrOverdue);
-  _ms('msHrAvg',      hrAvg > 0 ? hrAvg + ' hr' : '-');
+  _modCard('modCardHr', {
+    ikon: 'fa-triangle-exclamation', judul: 'Hazard Report', total: hrList.length, satuan: 'laporan',
+    inti: `${pct(hr.closed, hrList.length)}% selesai diperbaiki`,
+    segmen: [['Open', hr.open, '#ef4444'], ['Progress', hr.progress, '#f59e0b'], ['Closed', hr.closed, '#22c55e'], ['Tidak relevan', hr.tr, '#94a3b8']],
+    mini: [['fa-clock', hrList.filter(isOverdue).length, 'Overdue', 'red'], ['fa-stopwatch', hrAvg > 0 ? hrAvg + ' hr' : '-', 'Rata² closing'], ['fa-calendar-plus', bulanIni(hrList), 'Bulan ini']],
+  });
+  _modCard('modCardIns', {
+    ikon: 'fa-list-check', judul: 'Inspeksi', total: insList.length, satuan: 'laporan',
+    inti: insJenis && insJenis !== '-' ? `Terbanyak: ${(_INS_LABELS[insJenis] || insJenis).replace(/^Inspeksi /, '')}` : `${pct(ins.closed, insList.length)}% selesai`,
+    segmen: [['Open', ins.open, '#ef4444'], ['Progress', ins.progress, '#f59e0b'], ['Closed', ins.closed, '#22c55e'], ['Tidak relevan', ins.tr, '#94a3b8']],
+    mini: [['fa-clock', insList.filter(isOverdue).length, 'Overdue', 'red'], ['fa-stopwatch', insAvg > 0 ? insAvg + ' hr' : '-', 'Rata² closing'], ['fa-calendar-plus', bulanIni(insList), 'Bulan ini']],
+  });
 
-  // ── INS stats ──
-  const insOpen   = insList.filter(r => (r.status_perbaikan || 'OPEN') === 'OPEN').length;
-  const insClosed = insList.filter(isClosedReal).length;
-  const insTR     = insList.filter(isTidakRelevan).length;
-  const insOverdue = insList.filter(isOverdue).length;
-  const insAvg    = _avgClosingDays(insList);
-  const insJenis  = _mostCommon(insList, r => r.inspection_sheet || r.jenis_inspeksi || r.tipe_inspeksi || '-');
-
-  _ms('msInsTotal',  insList.length);
-  _ms('msInsOpen',   insOpen);
-  _ms('msInsClosed', insClosed);
-  _ms('msInsTR',     insTR);
-  _ms('msInsOverdue',insOverdue);
-  _ms('msInsAvg',    insAvg > 0 ? insAvg + ' hr' : '-');
-  _ms('msInsJenis',  (_INS_LABELS[insJenis] || insJenis || '-').replace(/^Inspeksi /, '')); // D3: nama, bukan kode INS_xx
-
-  // ── SBO stats ──
-  const sbo        = visibleSbo();
-  const sboTotal   = sbo.length;
-  const sboAman    = sbo.filter(r => (r.status_observasi || '').toUpperCase() === 'AMAN').length;
-  const sboTemuan  = sbo.filter(r => (r.status_observasi || '').toUpperCase() === 'ADA_TEMUAN').length;
-  const sboPctAman = sboTotal > 0 ? Math.round(sboAman / sboTotal * 100) + '%' : '-';
-
-  // Temuan = observasi dengan ADA_TEMUAN; status_perbaikan on those
-  const sboWithTemuan = sbo.filter(r => (r.status_observasi || '').toUpperCase() === 'ADA_TEMUAN');
-  const sboTOpen   = sboWithTemuan.filter(r => (r.status_perbaikan || 'OPEN') === 'OPEN').length;
-  const sboTClosed = sboWithTemuan.filter(r => (r.status_perbaikan || '') === 'CLOSED').length;
-  const sboTOverdue = sboWithTemuan.filter(r => {
+  const sbo = visibleSbo();
+  const sboAman   = sbo.filter(r => (r.status_observasi || '').toUpperCase() === 'AMAN').length;
+  const temuan    = sbo.filter(r => (r.status_observasi || '').toUpperCase() === 'ADA_TEMUAN');
+  const tOpen     = temuan.filter(r => (r.status_perbaikan || 'OPEN') !== 'CLOSED').length;
+  const tClosed   = temuan.filter(r => (r.status_perbaikan || '') === 'CLOSED').length;
+  const tOverdue  = temuan.filter(r => {
     if ((r.status_perbaikan || 'OPEN') === 'CLOSED') return false;
     const due = new Date(r.batas_waktu || r.tanggal_rencana || '');
-    return !isNaN(due) && due < new Date();
+    return !isNaN(due) && due < now;
   }).length;
-  const sboPctClose = sboWithTemuan.length > 0 ? Math.round(sboTClosed / sboWithTemuan.length * 100) + '%' : '-';
+  _modCard('modCardSbo', {
+    ikon: 'fa-eye', judul: 'Safe Behavior Observation', total: sbo.length, satuan: 'observasi',
+    inti: sbo.length ? `${pct(sboAman, sbo.length)}% observasi aman` : 'Belum ada observasi',
+    segmen: [['Aman', sboAman, '#22c55e'], ['Ada temuan', temuan.length, '#f59e0b']],
+    mini: [['fa-circle-exclamation', tOpen, 'Temuan open', 'red'], ['fa-clock', tOverdue, 'Overdue', 'red'], ['fa-circle-check', temuan.length ? pct(tClosed, temuan.length) + '%' : '-', 'Temuan closed']],
+  });
+}
 
-  _ms('msSboTotal',   sboTotal);
-  _ms('msSboAman',    sboAman);
-  _ms('msSboTemuan',  sboTemuan);
-  _ms('msSboPctAman', sboPctAman);
-  _ms('msSboOpen',    sboTOpen);
-  _ms('msSboClosed',  sboTClosed);
-  _ms('msSboOverdue', sboTOverdue);
-  _ms('msSboPctClose',sboPctClose);
+function _modCard(id, c) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const total = c.segmen.reduce((a, s) => a + s[1], 0);
+  const bar = total
+    ? c.segmen.filter(s => s[1] > 0).map(s => `<i style="width:${(s[1] / total * 100).toFixed(1)}%;background:${s[2]}" title="${s[0]}: ${s[1]}"></i>`).join('')
+    : '';
+  el.innerHTML = `
+    <div class="mc-hd">
+      <div class="mc-ic"><i class="fa-solid ${c.ikon}"></i></div>
+      <div class="mc-tt"><div class="mc-judul">${c.judul}</div><div class="mc-inti">${escapeHTML(c.inti)}</div></div>
+      <div class="mc-total"><b>${c.total}</b><span>${c.satuan}</span></div>
+    </div>
+    <div class="mc-bar" role="img" aria-label="${c.segmen.map(s => `${s[0]} ${s[1]}`).join(', ')}">${bar}</div>
+    <div class="mc-leg">${c.segmen.map(s => `<span style="--d:${s[2]}">${s[0]} <b>${s[1]}</b></span>`).join('')}</div>
+    <div class="mc-mini">${c.mini.map(m => `<div class="mc-m${m[3] ? ' mc-' + m[3] : ''}"><i class="fa-solid ${m[0]}"></i><b>${m[1]}</b><small>${m[2]}</small></div>`).join('')}</div>`;
 }
 
 // D7: laporan "Ditutup – Tidak Relevan" (tutup massal SA) tidak dihitung sebagai perbaikan selesai.

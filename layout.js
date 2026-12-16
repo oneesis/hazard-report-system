@@ -44,7 +44,7 @@
   }
 
   function navItem(href, iconClass, label, key, active) {
-    return `<a href="${href}" class="sidebar-nav-item${active === key ? ' active' : ''}">
+    return `<a href="${href}" class="sidebar-nav-item${active === key ? ' active' : ''}" title="${label}">
       <i class="fa-solid ${iconClass}"></i>
       <span>${label}</span>
     </a>`;
@@ -111,7 +111,7 @@
           <a href="manual/one-sap.pdf" target="_blank" rel="noopener noreferrer" class="sidebar-logout-btn" title="Manual Book (Panduan Penggunaan)">
             <i class="fa-solid fa-circle-question"></i><span class="sb-act-lbl">Panduan</span>
           </a>
-          ${window.innerWidth > 768 ? `<div class="sb-act-bell">
+          ${window.innerWidth > 768 ? `<div class="sb-act-bell" title="Notifikasi">
             <div id="notificationBell" class="sidebar-notif-bell"></div>
             <span class="sb-act-lbl">Notifikasi</span>
           </div>` : `<!-- HP: lonceng ada di topbar; tombol ini menutup sidebar lalu membuka daftar notifikasinya -->

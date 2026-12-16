@@ -3286,3 +3286,59 @@ th[data-sort] {
 .module-stat.ms-muted .ms-val { color: #64748b; }
 /* D5: deskripsi panjang dipotong 2 baris (teks lengkap di tooltip & halaman detail) */
 .td-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 320px; line-height: 1.4; }
+
+/* ── D6 (16 Des 2026): kartu modul berbatang status ── */
+.module-summary-row { align-items: stretch; }
+.module-card { display: flex; flex-direction: column; gap: 12px; padding: 18px; border-radius: 16px; }
+.module-hr  { --mc: #307FE2; --mcbg: #eff6ff; }
+.module-ins { --mc: #10b981; --mcbg: #ecfdf5; }
+.module-sbo { --mc: #f59e0b; --mcbg: #fffbeb; }
+.mc-hd { display: flex; align-items: center; gap: 10px; }
+.mc-ic { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; background: var(--mcbg); color: var(--mc); font-size: 1rem; flex: 0 0 auto; }
+.mc-tt { min-width: 0; }
+.mc-judul { font-weight: 700; font-size: .9rem; color: #0f172a; }
+.mc-inti { font-size: .75rem; color: #64748b; }
+.mc-total { margin-left: auto; text-align: right; }
+.mc-total b { display: block; font-size: 1.6rem; font-weight: 800; line-height: 1; color: #0f172a; }
+.mc-total span { font-size: .72rem; color: #64748b; }
+.mc-bar { display: flex; height: 10px; border-radius: 99px; overflow: hidden; background: #e2e8f0; }
+.mc-bar i { display: block; height: 100%; }
+.mc-leg { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .75rem; color: #475569; }
+.mc-leg span::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--d); margin-right: 6px; }
+.mc-leg b { color: #0f172a; }
+.mc-mini { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: auto; }
+.mc-m { background: #f8fafc; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mc-m i { font-size: .75rem; color: #64748b; }
+.mc-m b { font-size: 1.15rem; font-weight: 800; color: #0f172a; }
+.mc-m small { font-size: .72rem; color: #64748b; font-weight: 600; }
+.mc-m.mc-red { background: #fef2f2; } .mc-m.mc-red i, .mc-m.mc-red b { color: #dc2626; }
+body.dark-mode .module-card { background: #1e293b; }
+body.dark-mode .mc-judul, body.dark-mode .mc-total b, body.dark-mode .mc-m b, body.dark-mode .mc-leg b { color: #f1f5f9; }
+body.dark-mode .mc-m { background: #0f172a; }
+
+/* ── D9 (16 Des 2026): kartu laporan ringkas di HP; tabel hanya untuk layar lebar ── */
+.kartu-hp { display: none; }
+@media (max-width: 768px) {
+  .kartu-hp { display: block; padding: 4px 0; }
+  /* !important: layout.css (U7) memaksa table.tbl-kartu display:block !important di <=640px */
+  #reportTable.tbl-kartu { display: none !important; }
+}
+.kh { display: block; position: relative; background: #fff; border-radius: 12px; padding: 12px 30px 12px 14px; margin-bottom: 8px;
+  box-shadow: 0 1px 2px rgba(15,23,42,.08); border: 1px solid #eef2f7; text-decoration: none; color: inherit; }
+.kh--od { box-shadow: inset 4px 0 0 #ea580c, 0 1px 2px rgba(15,23,42,.08); }
+.kh-atas { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: .75rem; color: #64748b; font-weight: 600; }
+.kh-id { overflow-wrap: anywhere; }
+.kh-kanan { margin-left: auto; display: flex; gap: 4px; }
+.kh-chip { font-size: .7rem; font-weight: 700; padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
+.kh-hz { background: #fff7ed; color: #c2410c; } .kh-ins { background: #ecfdf5; color: #047857; } .kh-sbo { background: #fffbeb; color: #92400e; }
+.kh-open { background: #fef2f2; color: #dc2626; } .kh-prog { background: #fffbeb; color: #b45309; }
+.kh-closed { background: #f0fdf4; color: #16a34a; } .kh-tr { background: #f1f5f9; color: #475569; }
+.kh-od { background: #ea580c; color: #fff; }
+.kh-lok { font-weight: 700; font-size: .9rem; color: #0f172a; margin: 6px 0 2px; }
+.kh-desk { font-size: .82rem; color: #475569; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kh-bawah { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: .75rem; color: #64748b; margin-top: 6px; }
+.kh-bawah i { margin-right: 4px; }
+.kh-go { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: #94a3b8; font-size: .75rem; }
+.kh-kosong { text-align: center; color: #64748b; padding: 24px; font-size: .85rem; }
+body.dark-mode .kh { background: #1e293b; border-color: #334155; }
+body.dark-mode .kh-lok { color: #f1f5f9; }
