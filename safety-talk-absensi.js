@@ -504,3 +504,63 @@ function escapeHTML(s) {
   return String(s || '').replace(/[&<>"']/g, c =>
     ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
 }
+
+// ── Scan QR kartu SISTER MINER → HADIR (2026-12-16, admin saja) ─────────────
+// Kode "SMK1:…" didekripsi server (action scanQrAbsensi → SISTER MINER). Tiap scan
+// menandai HADIR lalu simpan otomatis 3 dtk setelah scan terakhir (tak hilang bila lupa Simpan).
+let _qr = null, _qrLast = '', _qrLastAt = 0, _qrSaveT = null, _qrJumlah = 0;
+
+function _qrPesan(teks, warna) {
+  const el = document.getElementById('abQrMsg');
+  el.textContent = teks; el.style.color = warna;
+}
+
+async function bukaScanQr() {
+  if (typeof Html5Qrcode === 'undefined') { alert('Pemindai belum termuat, periksa koneksi lalu coba lagi.'); return; }
+  document.getElementById('abQrModal').style.display = 'flex';
+  _qrJumlah = 0; document.getElementById('abQrCount').textContent = '';
+  _qrPesan('Arahkan kamera ke QR kartu.', '#334155');
+  _qr = new Html5Qrcode('abQrReader', { formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE], useBarCodeDetectorIfSupported: true, verbose: false });
+  try {
+    // ponytail: tanpa qrbox, seluruh bingkai dipindai (sama dgn scanner SISTER MINER); zoom/senter belum, tambah bila kartu susah terbaca
+    await _qr.start({ facingMode: 'environment' }, { fps: 20, videoConstraints: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } }, _onQr, () => {});
+  } catch (e) {
+    _qrPesan('Kamera tidak bisa dibuka: ' + (e.message || e), '#b91c1c');
+  }
+}
+
+async function tutupScanQr() {
+  document.getElementById('abQrModal').style.display = 'none';
+  if (_qr) { try { await _qr.stop(); } catch {} try { _qr.clear(); } catch {} _qr = null; }
+  if (_qrSaveT) { clearTimeout(_qrSaveT); _qrSaveT = null; saveAbsensi(); }
+}
+
+async function _onQr(kode) {
+  const now = Date.now();
+  if (kode === _qrLast && now - _qrLastAt < 4000) return; // kartu yang sama masih di depan kamera
+  _qrLast = kode; _qrLastAt = now;
+  if (!kode.startsWith('SMK1:')) { _qrPesan('Bukan QR kartu SISTER MINER.', '#b91c1c'); return; }
+  _qrPesan('Memeriksa...', '#334155');
+  try {
+    const res = await fetch('/api', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'scanQrAbsensi', data: { kode } }),
+    });
+    const j = await res.json();
+    if (!res.ok || j.status === 'error') throw new Error(j.message || 'Gagal membaca kartu.');
+    const nik = String(j.data.nik || '').trim();
+    const k = _abKaryawan.find(x => String(x['NIK'] || '').trim() === nik);
+    if (!k) { _qrPesan(`${j.data.nama} (${nik}) tidak ada di daftar karyawan sesi ini.`, '#b45309'); return; }
+    if (navigator.vibrate) navigator.vibrate(120);
+    if (_abStatus[nik] === 'HADIR') { _qrPesan(`${k['NAMA']} sudah tercatat HADIR.`, '#15803d'); return; }
+    _abStatus[nik] = 'HADIR';
+    _qrJumlah++;
+    document.getElementById('abQrCount').textContent = `${_qrJumlah} karyawan ditandai hadir lewat scan.`;
+    _qrPesan(`HADIR: ${k['NAMA']}`, '#15803d');
+    renderTable();
+    clearTimeout(_qrSaveT);
+    _qrSaveT = setTimeout(() => { _qrSaveT = null; saveAbsensi(); }, 3000);
+  } catch (e) {
+    _qrPesan(e.message, '#b91c1c');
+  }
+}

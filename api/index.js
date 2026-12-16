@@ -4385,6 +4385,22 @@ module.exports = async (req, res) => {
             baru, diperbarui: ok.length - baru, gagal, peringatan };
           break;
         }
+        case 'scanQrAbsensi': {
+          // Daftar hadir Safety Talk scan QR kartu SISTER MINER (2026-12-16), hanya admin.
+          // Dekripsi di SISTER MINER (kunci QR = SESSION_SECRET-nya, tak dibagi); di sini cukup QR_LOOKUP_KEY.
+          if (!isAdminOrAbove(authUser.role)) throw Object.assign(new Error('Akses ditolak.'), { httpStatus: 403 });
+          const kode = String((data || {}).kode || '').trim();
+          if (!kode.startsWith('SMK1:')) throw new Error('Bukan QR kartu SISTER MINER.');
+          const r = await fetch(`${process.env.SISTER_MINER_URL || 'https://sister-miner.vercel.app'}/api/qr-absensi`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.QR_LOOKUP_KEY || ''}` },
+            body: JSON.stringify({ kode }),
+          });
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(j.error || `SISTER MINER error ${r.status}`);
+          result = { status: 'success', data: j };
+          break;
+        }
         case 'importRoster': {
           // Roster harian (CSV per bulan, lib/roster.js) → referensi keterangan kehadiran
           // di absensi manual Safety Talk. Upsert per (NIK, tanggal); sel kosong = hapus.

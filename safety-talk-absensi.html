@@ -125,6 +125,9 @@
             <option value="SECURITY_JAGA">Security Jaga</option>
             <option value="MANGKIR">Mangkir</option>
           </select>
+          <button type="button" class="um-search" style="width:auto;cursor:pointer;font-weight:700" onclick="bukaScanQr()">
+            <i class="fa-solid fa-qrcode"></i> Scan QR Hadir
+          </button>
         </div>
 
 
@@ -166,6 +169,19 @@
       </div>
     </section>
 
+    <!-- Scan QR kartu SISTER MINER → HADIR (2026-12-16, admin saja) -->
+    <div id="abQrModal" style="display:none;position:fixed;inset:0;z-index:1000;background:rgba(15,23,42,.85);align-items:center;justify-content:center;padding:12px">
+      <div style="background:#fff;border-radius:12px;width:100%;max-width:440px;padding:14px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <b>Scan QR Kartu Karyawan</b>
+          <button type="button" onclick="tutupScanQr()" aria-label="Tutup" style="border:0;background:none;font-size:1.3rem;cursor:pointer"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div id="abQrReader" style="width:100%;border-radius:8px;overflow:hidden;background:#000"></div>
+        <div id="abQrMsg" role="status" aria-live="polite" style="margin-top:10px;min-height:2.6em;font-size:.88rem;font-weight:600">Arahkan kamera ke QR kartu.</div>
+        <div id="abQrCount" style="font-size:.78rem;color:#64748b"></div>
+      </div>
+    </div>
+
     <nav id="mobileBottomNav" class="mobile-bottom-nav"></nav>
   </div>
 </div>
@@ -175,6 +191,7 @@
 <script src="push-notif.js"></script>
 <script src="reports-utils.js"></script>
 <script src="notifications.js"></script>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
 <script src="safety-talk-absensi.js"></script>
 <script>
   requireLogin();
