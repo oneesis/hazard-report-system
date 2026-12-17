@@ -13,7 +13,6 @@
 .um-center { text-align:center; }
 .um-actions { white-space:nowrap; }
 .um-btn-edit { padding:5px 12px; background:#F2A900; color:#00205B; border:none; border-radius:8px; cursor:pointer; font-size:.78rem; font-weight:700; margin-right:4px; }
-.um-btn-delete { padding:5px 12px; background:#ef4444; color:#fff; border:none; border-radius:8px; cursor:pointer; font-size:.78rem; font-weight:600; }
 .um-page-btn { padding:6px 12px; border:1.5px solid #e2e8f0; background:#fff; border-radius:8px; cursor:pointer; font-size:.82rem; margin:2px; }
 .um-page-btn.active { background:#003087; color:#fff; border-color:#003087; }
 .um-empty { color: #64748b; font-size:.9rem; padding:12px 0; }

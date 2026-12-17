@@ -211,7 +211,6 @@ function renderUMBody() {
       <td class="um-center">${escapeHTML(String(u['OBJ_ST'] || u['OBJ ST'] || '0'))}</td>
       ${canEdit ? `<td class="um-actions">
         <button class="um-btn-edit" onclick="openEditUser(window._umPageArr[${idx}])">Edit</button>
-        <button class="um-btn-delete" onclick="confirmDeleteUser(window._umPageArr[${idx}])">Hapus</button>
         ${canResetPw ? `<button class="um-btn-edit" style="background:#6366f1;color:#fff" onclick="openResetPwModal(window._umPageArr[${idx}])"><i class="fa-solid fa-key"></i> Reset PW</button>` : ''}
       </td>` : ''}
     </tr>`).join('');
@@ -425,36 +424,7 @@ async function submitUMModal(action, originalNik) {
   }
 }
 
-function confirmDeleteUser(user) {
-  openConfirmModal(
-    `Hapus ${user['NAMA']} (${user['NIK'] || '-'})? User akan dinonaktifkan dan tidak bisa login.`,
-    () => submitPropose('DELETE', { NIK: user['NIK'], NAMA: user['NAMA'] }),
-    { okLabel: 'Ya, Hapus' }
-  );
-}
-
-async function submitPropose(action, payload) {
-  try {
-    const res = await fetch('/api', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'proposeChange', data: { action, payload } })
-    });
-    const result = await res.json();
-    showAdminToast(result.message || (result.status === 'success' ? 'Permohonan terkirim.' : 'Gagal.'),
-      result.status === 'success' ? 'success' : 'error');
-    if (result.status === 'success') {
-      if (action === 'DELETE' && payload.NIK) {
-        // Hapus optimistis — tidak perlu tunggu SUPER_ADMIN approve untuk hilang dari tabel
-        const nik = String(payload.NIK);
-        umUsers    = umUsers.filter(u => String(u['NIK'] || '') !== nik);
-        umFiltered = umFiltered.filter(u => String(u['NIK'] || '') !== nik);
-        renderUMTable();
-      } else {
-        loadUsers();
-      }
-    }
-  } catch (e) { showAdminToast(e.message || 'Terjadi kesalahan.', 'error'); }
-}
+// Hapus karyawan hanya lewat SISTER MINER (ikut menghapus akun ONE-SAP) — keputusan 2026-12-17.
 
 async function reviewChange(changeId, decision) {
   try {

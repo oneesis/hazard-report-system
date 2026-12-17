@@ -1420,8 +1420,13 @@ async function getKaryawan(sheets, auth) {
   return { status: 'success', data: stripSensitiveKaryawan(visible) };
 }
 
+// Hapus karyawan hanya lewat SISTER MINER (removeKaryawanFromOnesap ikut menghapus akun di sini),
+// supaya roster kedua aplikasi tidak menyimpang — keputusan 2026-12-17.
+const PESAN_HAPUS_DI_SISTER_MINER = 'Hapus karyawan dilakukan lewat SISTER MINER (akun ONE-SAP ikut terhapus otomatis).';
+
 async function proposeChange(sheets, auth, action, data) {
   if (!isAdminOrAbove(auth.role)) throw Object.assign(new Error('Akses ditolak.'), { httpStatus: 403 });
+  if (String(action).toUpperCase() === 'DELETE') throw Object.assign(new Error(PESAN_HAPUS_DI_SISTER_MINER), { httpStatus: 400 });
   await ensurePendingHeaders(sheets);
   const id = 'PC-' + Date.now();
   const row = [
@@ -1476,7 +1481,7 @@ async function applyUserChange(sheets, action, data) {
     const namaMatch = row && String(row.data['NAMA'] || '').trim().toLowerCase() === dataNama;
     if (!row || !namaMatch) throw new Error(`User ${data.NAMA || data.NIK || '?'} tidak ditemukan.`);
     if (action === 'DELETE') {
-      await sql`DELETE FROM karyawan WHERE nik = ${dataNik}`;
+      throw new Error(PESAN_HAPUS_DI_SISTER_MINER); // usulan hapus lama yang masih menunggu
     } else {
       // Email yang diisi admin dianggap tervalidasi (tanpa OTP) — set timestamp.
       if (typeof data.EMAIL === 'string' && data.EMAIL.trim() && data.EMAIL_VERIFIED_AT === undefined)
