@@ -3261,9 +3261,9 @@ async function ssoOneesis(req, res, sheets) {
     if (!namaPt && !semua) return gagal('Perusahaan akun ini belum punya data karyawan di ONE-SAP.');
     const nik = 'PT:' + String(payload.sub || kode); // tak mungkin sama dengan NRP mana pun
     const nama = String(payload.name || '').trim() || 'Akun ' + kode;
-    // ponytail: token 1 hari (bukan 30) karena tak ada pencabutan untuk akun bersama; nonaktif di ONEESIS
-    // = paling lama sehari masih bisa memantau. Perlu lebih cepat → cek ulang ke ONEESIS per permintaan.
-    const token = jwt.sign({ nik, nama, role: 'PERUSAHAAN', perusahaan: namaPt, semua }, JWT_SECRET, { expiresIn: '1d' });
+    // ponytail: 30 hari seperti karyawan (keputusan user 2026-12-17). Tak ada pencabutan untuk akun bersama:
+    // nonaktif di ONEESIS = sampai 30 hari masih bisa memantau. Perlu lebih cepat → cek ulang ke ONEESIS per permintaan.
+    const token = jwt.sign({ nik, nama, role: 'PERUSAHAAN', perusahaan: namaPt, semua }, JWT_SECRET, { expiresIn: TOKEN_TTL });
     const user = {
       nik, nama, jabatan: 'Akun Perusahaan', departemen: '', perusahaan: namaPt, subcont: '', no_whatsapp: '',
       email: '', email_verified: true, email_required: false,
