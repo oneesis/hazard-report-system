@@ -1200,6 +1200,35 @@ function issueToken(user) {
   );
 }
 
+// Akun perusahaan (SSO ONEESIS, 2026-12-17): HANYA MEMANTAU. Token ber-role 'PERUSAHAAN'
+// (bukan ADMIN) supaya tak dianggap admin di aplikasi lain yang memakai JWT_SECRET yang sama.
+// Daftar izin, bukan daftar larangan: aksi baru otomatis ditolak sampai sengaja ditambah di sini.
+// Kelola karyawan (getPendingChanges/getMasterAdmin), draf, dan aksi "saya" tidak termasuk.
+const AKSI_PANTAU = new Set([
+  'masterKaryawan', 'masterLokasi', 'masterJenisInspeksi', 'inspectionChecklist', 'masterTemuan',
+  'beranda', 'cuacaTanggal', 'deteksiDini', 'detailDeteksiDini', 'getInsiden',
+  'getHazardReports', 'getInspectionReports', 'getSBOReports', 'getPCReports', 'getAllReports', 'getReport', 'getPicDisputes',
+  'getSafetyTalkSchedules', 'getKuisStTerbit', 'getKuisStHasil', 'getStScheduleCounts', 'getCetakAbsensiSt',
+  'getSafetyTalkAbsensi', 'getCutiOnsite', 'getRosterTanggal',
+  'getKaryawan', // Capaian SAP; isinya sama dgn masterKaryawan perusahaan sendiri (tanpa password)
+]);
+// Lolos → auth dengan role efektif: EBL melihat semua perusahaan (seperti SUPER_ADMIN), mitra hanya
+// perusahaannya (seperti ADMIN). Aman karena semua aksi tulis sudah tertolak di atas.
+function aksesPantau(auth, action) {
+  if (normalizeRole(auth.role) !== 'PERUSAHAAN') return auth;
+  if (!AKSI_PANTAU.has(action))
+    throw Object.assign(new Error('Akun perusahaan hanya bisa memantau. Untuk melapor atau mengubah data, masuk dengan akun karyawan.'), { httpStatus: 403 });
+  return { ...auth, role: auth.semua ? 'SUPER_ADMIN' : 'ADMIN' };
+}
+
+// "PT. Energi Batubara Lestari", "PT EBL" → "EBL". Sama dengan kodePerusahaan() di ONEESIS (src/lib/sso.ts).
+const PERUSAHAAN_ONEESIS = { EBL: 'ENERGI BATUBARA LESTARI', RML: 'RIUNG MITRA LESTARI', SCI: 'SUCOFINDO', FAB: 'FARHAN AFIFA BERSAUDARA', OFN: 'OMBILIN FUSI NUSANTARA' };
+function kodePerusahaan(teks) {
+  const t = String(teks || '').toUpperCase().replace(/\./g, ' ').replace(/^\s*ADMIN\s+/, '').replace(/\bPT\b/g, ' ').replace(/\s+/g, ' ').trim();
+  for (const [kode, nama] of Object.entries(PERUSAHAAN_ONEESIS)) if (t === kode || t === nama) return kode;
+  return t === 'FARHAN ANUGERAH BERSAMA' ? 'FAB' : t;
+}
+
 function normalizeRole(role) { return String(role || '').trim().toUpperCase().replace(/\s+/g, '_'); }
 function isSuperAdmin(role) { return normalizeRole(role) === 'SUPER_ADMIN'; }
 function isAdminOrAbove(role) { const r = normalizeRole(role); return r === 'ADMIN' || r === 'SUPER_ADMIN'; }
@@ -3223,7 +3252,31 @@ async function ssoOneesis(req, res, sheets) {
       algorithms: ['ES256'], issuer: SSO.ISSUER, audience: SSO.CLIENT_ID, maxAge: '60s',
     });
   } catch { return gagal('Tiket ONEESIS tidak sah.'); }
-  if (payload.tipe !== 'karyawan') return gagal('ONE-SAP hanya untuk akun karyawan.');
+  if (payload.tipe === 'perusahaan') {
+    // Nama perusahaan persis seperti tercatat di roster ONE-SAP, supaya filter perusahaan cocok.
+    const kode = String(payload.perusahaan || '').trim().toUpperCase();
+    const semua = kode === 'EBL';
+    const namaPt = [...new Set((await _karyawanRows(sheets)).map((r) => String(r['PERUSAHAAN'] || '').trim()))]
+      .find((p) => p && kodePerusahaan(p) === kode) || '';
+    if (!namaPt && !semua) return gagal('Perusahaan akun ini belum punya data karyawan di ONE-SAP.');
+    const nik = 'PT:' + String(payload.sub || kode); // tak mungkin sama dengan NRP mana pun
+    const nama = String(payload.name || '').trim() || 'Akun ' + kode;
+    // ponytail: token 1 hari (bukan 30) karena tak ada pencabutan untuk akun bersama; nonaktif di ONEESIS
+    // = paling lama sehari masih bisa memantau. Perlu lebih cepat → cek ulang ke ONEESIS per permintaan.
+    const token = jwt.sign({ nik, nama, role: 'PERUSAHAAN', perusahaan: namaPt, semua }, JWT_SECRET, { expiresIn: '1d' });
+    const user = {
+      nik, nama, jabatan: 'Akun Perusahaan', departemen: '', perusahaan: namaPt, subcont: '', no_whatsapp: '',
+      email: '', email_verified: true, email_required: false,
+      role: semua ? 'SUPER_ADMIN' : 'ADMIN', // hanya untuk tampilan menu; server memakai token di atas
+      pantau: true,
+    };
+    const data = JSON.stringify({ user, token, tujuan: POLA_HALAMAN.test(tujuan) ? tujuan : '/index-home.html' }).replace(/</g, '\\u003c');
+    return _halamanSso(res, 200, `
+    var d = ${data};
+    try { localStorage.setItem('hazard_user', JSON.stringify(d.user)); localStorage.setItem('hazard_token', d.token); } catch (e) {}
+    location.replace(d.tujuan);`, '<p>Memproses login ONEESIS…</p>');
+  }
+  if (payload.tipe !== 'karyawan') return gagal('Jenis akun ini tidak bisa masuk ONE-SAP.');
 
   // Karyawan tanpa NRP dikenali lewat SID (klaim `sid`).
   let user = await _karyawanByNik(sheets, payload.sub);
@@ -3578,7 +3631,7 @@ module.exports = async (req, res) => {
       }
 
       // Semua action GET lainnya wajib token valid
-      const auth = requireAuth(req);
+      const auth = aksesPantau(requireAuth(req), action);
 
       let result;
       switch (action) {
@@ -4081,7 +4134,7 @@ module.exports = async (req, res) => {
       }
 
       // Semua action POST lainnya wajib token valid
-      const authUser = requireAuth(req);
+      const authUser = aksesPantau(requireAuth(req), action); // akun perusahaan: semua POST ditolak
       // #2 — Cek LAST_LOGOUT_AT — token yang sudah di-logout tidak bisa dipakai lagi
       await checkTokenValid(sheets, authUser);
 

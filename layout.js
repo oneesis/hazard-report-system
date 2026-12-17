@@ -57,6 +57,7 @@
     const user = (typeof getCurrentUser === 'function') ? getCurrentUser() : null;
     const role = String(user?.role || '').toUpperCase().replace(/\s+/g, '_');
     const isAdmin = role === 'ADMIN' || role === 'SUPER_ADMIN';
+    const pantau = !!user?.pantau; // akun perusahaan: hanya memantau (server menolak semua perubahan)
     const active = getActivePage();
 
     const initials = user?.nama
@@ -88,12 +89,12 @@
       ${isAdmin ? `
       <div class="sidebar-section-label">Admin Management</div>
       <nav class="sidebar-nav">
-        ${navItem('admin.html',         'fa-users-gear',        'Manajemen User',    'admin-user',  active)}
+        ${pantau ? '' : navItem('admin.html', 'fa-users-gear',  'Manajemen User',    'admin-user',  active)}
         ${navItem('laporan-admin.html', 'fa-file-lines',        'Manajemen Laporan', 'laporan',     active)}
         ${navItem('eskalasi.html',      'fa-circle-exclamation','Eskalasi',          'eskalasi',    active)}
         ${navItem('deteksi-dini.html',  'fa-satellite-dish',    'Deteksi Dini',      'deteksi-dini', active)}
         ${navItem('safety-talk.html',   'fa-chalkboard-user',   'Safety Talk',        'safety_talk', active)}
-        ${role === 'SUPER_ADMIN' ? navItem('kelola-master.html', 'fa-sitemap', 'Kelola Master', 'kelola-master', active) : ''}
+        ${role === 'SUPER_ADMIN' && !pantau ? navItem('kelola-master.html', 'fa-sitemap', 'Kelola Master', 'kelola-master', active) : ''}
       </nav>` : ''}
 
       <div class="sidebar-spacer"></div>
@@ -103,7 +104,7 @@
           <div class="sidebar-user-avatar">${safe(initials)}</div>
           <div class="sidebar-user-info">
             <div class="sidebar-user-name">${safe(user?.nama || 'User')}</div>
-            <div class="sidebar-user-role">${safe(role || 'USER')}</div>
+            <div class="sidebar-user-role">${safe(pantau ? 'AKUN PERUSAHAAN · PANTAU' : (role || 'USER'))}</div>
           </div>
         </div>
         <!-- U12 (2026-10-12): tiap ikon kini berlabel (dulu ikon saja) -->
@@ -183,7 +184,9 @@
     if (!topbar || topbar.previousElementSibling?.classList.contains('app-admin-strip')) return;
     const strip = document.createElement('div');
     strip.className = 'app-admin-strip';
-    strip.innerHTML = '<i class="fa-solid fa-shield-halved"></i> Admin';
+    strip.innerHTML = user.pantau
+      ? '<i class="fa-solid fa-eye"></i> Akun perusahaan · mode pantau (hanya melihat)'
+      : '<i class="fa-solid fa-shield-halved"></i> Admin';
     topbar.parentNode.insertBefore(strip, topbar);
   }
 
