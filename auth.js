@@ -813,3 +813,31 @@ function openMySignatureModal() {
     else if (!box.classList.contains('is-open')) cari.readOnly = true; // buka dropdown → tanpa keyboard
   }, true);
 })();
+
+// Akun perusahaan (SSO ONEESIS) = mode pantau: tak bisa melakukan yang dilakukan karyawan/admin
+// (buat laporan, PIC, closing, ingatkan PIC, jadwal Safety Talk, dst.). Server sudah menolak semua
+// perubahan (aksesPantau di api/index.js); blok ini hanya merapikan tampilan.
+(function modePantau() {
+  const u = getCurrentUser();
+  if (!u || !u.pantau) return;
+  const HALAMAN_TERLARANG = /^(index|inspection|inspection-form|sbo-form|pc-form|admin|kelola-master|safety-talk-absensi|email-daftar)\.html$/;
+  const hal = location.pathname.split('/').pop() || 'index.html';
+  if (HALAMAN_TERLARANG.test(hal)) { location.replace('index-home.html'); return; }
+  const css = document.createElement('style');
+  css.textContent = [
+    // tautan ke formulir & halaman kelola
+    'a[href^="index.html"]', 'a[href^="inspection"]', 'a[href^="sbo-form"]', 'a[href^="pc-form"]',
+    'a[href^="admin.html"]', 'a[href^="kelola-master"]', 'a[href^="safety-talk-absensi"]',
+    // beranda: modul Inspeksi (isinya formulir) & Safety Talk pribadi, draf
+    '.mod-btn[data-mod="ins"]', '.mod-btn[data-mod="st"]', '#hazardDraftSection',
+    // detail laporan: rencana, review, closing, pengingat WA, sanggah PIC, perpanjangan, koreksi risiko
+    '#planForm', '#reviewForm', '#closingReviewForm', '#closingForm', '#dfWaResendBtn',
+    '#picDisputeBox button', '#perpanjanganBox button', '.koreksi-risiko',
+    // eskalasi, manajemen laporan, deteksi dini, safety talk
+    '.btn-wa-reminder', '#lmBulkBar', '.lm-pilih', '.dd-pw-btn',
+    '[onclick^="openCreateModal"]', '[onclick^="editJadwal"]', '[onclick^="selesaikan"]', '[onclick^="aktifkan"]', '[onclick^="hapusJadwal"]',
+    // akun: password dikelola di ONEESIS
+    '[onclick^="openChangePasswordModal"]',
+  ].join(',') + '{display:none!important}';
+  document.head.appendChild(css);
+})();
