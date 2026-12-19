@@ -166,8 +166,13 @@ module.exports = async (req, res) => {
   const sql = neon(process.env.DATABASE_URL_INTI || process.env.DATABASE_URL);
   const [kar, hz, ins, sbo, pc] = await Promise.all([
     sql`SELECT email, data FROM karyawan`,
-    sql`SELECT data FROM hazard_report`,
-    sql`SELECT data FROM inspection_report`,
+    // Hanya field yg dipakai computeUnmet — `data` laporan memuat tanda_tangan base64 (2026-12-19).
+    sql`SELECT jsonb_build_object('timestamp', data->'timestamp', 'tanggal_laporan', data->'tanggal_laporan',
+          'tgl_laporan', data->'tgl_laporan', 'nik', data->'nik', 'nik_pelapor', data->'nik_pelapor',
+          'nama', data->'nama', 'pelapor', data->'pelapor') AS data FROM hazard_report`,
+    sql`SELECT jsonb_build_object('timestamp', data->'timestamp', 'tanggal_inspeksi', data->'tanggal_inspeksi',
+          'tanggal_laporan', data->'tanggal_laporan', 'nik', data->'nik', 'nik_pelapor', data->'nik_pelapor',
+          'nama', data->'nama', 'pelapor', data->'pelapor') AS data FROM inspection_report`,
     sql`SELECT nik_observer, nama_observer, timestamp FROM sbo_report`,
     sql`SELECT nik_coach, nama_coach, timestamp, tgl_pc FROM pc_report`,
   ]);

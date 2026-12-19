@@ -345,10 +345,19 @@ async function loadCutiSources(sheets) {
   const sql = getSql();
   if (sql) {
     try {
+      // Hemat transfer Neon (2026-12-19): resolveStatusKerja hanya butuh karyawan yg punya
+      // cutiMulai+cutiSelesai (selainnya selalu 'aktif') & record TR_REINDUKSI Hadir —
+      // dulu 2 tabel ditarik utuh (~1,3 MB) tiap 30 dtk.
       const [karyawan, bridgeRows, records] = await Promise.all([
-        sql`SELECT data FROM sm."Karyawan"`,
+        sql`SELECT jsonb_build_object('id', data->>'id', 'nrp', data->>'nrp', 'nama', data->>'nama',
+              'status', data->>'status', 'cutiMulai', data->>'cutiMulai', 'cutiSelesai', data->>'cutiSelesai') AS data
+            FROM sm."Karyawan"
+            WHERE coalesce(data->>'cutiMulai', '') <> '' AND coalesce(data->>'cutiSelesai', '') <> ''`,
         sql`SELECT data FROM simantra."akun_karyawan"`,
-        sql`SELECT data FROM simantra."training_records"`,
+        sql`SELECT jsonb_build_object('karyawan_id', data->>'karyawan_id', 'training_id', data->>'training_id',
+              'status', data->>'status', 'tanggal_selesai', data->>'tanggal_selesai') AS data
+            FROM simantra."training_records"
+            WHERE data->>'training_id' = 'TR_REINDUKSI' AND data->>'status' = 'Hadir'`,
       ]);
       const data = {
         karyawan: karyawan.map(r => r.data || {}),
@@ -3570,11 +3579,17 @@ module.exports = async (req, res) => {
         // baru otomatis ikut. Identifier dari pg_tables (tepercaya) + dikutip.
         const qDyn = (strings, ...vals) =>
           sql(Object.assign([...strings], { raw: [...strings] }), ...vals);
+        // + patrol (SAFETY PATROL) & oneesis — dulu tak ikut ter-backup (2026-12-19).
         const tbls = await sql`
           SELECT schemaname, tablename FROM pg_tables
-          WHERE schemaname IN ('public','sm','simantra') ORDER BY schemaname, tablename`;
+          WHERE schemaname IN ('public','sm','simantra','patrol','oneesis') ORDER BY schemaname, tablename`;
+        // Hemat transfer Neon (2026-12-19): 2 tabel TTD (gambar base64, ±13,6 MB dari ±24 MB
+        // backup) jarang berubah → ikut backup hanya hari Minggu (UTC) atau ?full=1.
+        const TTD = new Set(['public.closing_signature', 'public.user_signature']);
+        const full = new Date().getUTCDay() === 0 || req.query.full === '1';
         const schemas = {}; const counts = {};
         for (const { schemaname, tablename } of tbls) {
+          if (!full && TTD.has(`${schemaname}.${tablename}`)) { counts[`${schemaname}.${tablename}`] = 'mingguan'; continue; }
           const rows = await qDyn([`SELECT * FROM "${schemaname}"."${tablename}"`]);
           (schemas[schemaname] = schemas[schemaname] || {})[tablename] = rows;
           counts[`${schemaname}.${tablename}`] = rows.length;
