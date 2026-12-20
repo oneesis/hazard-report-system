@@ -226,13 +226,17 @@ async function _karyawanRows(sheets) {
   if (hit && now < hit.expAt) return hit.data;
   let data = [];
   const sql = getSql();
+  // 2026-12-20 (kuota transfer Neon habis): tiap 60 dtk cek sidik jari tabel (jumlah baris + xmin terbesar,
+  // ±30 byte); roster utuh (±0,25 MB) ditarik ulang HANYA bila isinya berubah. Jalur yang wajib segar (login,
+  // kunci akun, cabut sesi, email OTP) tetap memakai _karyawanByNik (satu baris langsung dari DB).
+  let fp = null;
   if (sql) {
+    try { fp = (await sql`SELECT count(*)::text || ':' || coalesce(max(xmin::text::bigint), 0)::text AS fp FROM karyawan`)[0].fp; } catch {}
+    if (fp && hit && hit.fp === fp) { hit.expAt = now + 60_000; return hit.data; }
     try { data = (await sql`SELECT data FROM karyawan`).map(x => x.data || {}); } catch { data = []; }
   }
-  if (!data.length) { try { data = await getSheetData(sheets, 'Master_Karyawan'); } catch { data = []; } }
-  // 5 menit (dulu 30 dtk) — hemat kuota transfer Neon (2026-10-18). Jalur yang wajib segar (login, kunci
-  // akun, cabut sesi, email OTP) memakai _karyawanByNik (satu baris langsung dari DB), bukan cache ini.
-  _dataCache.set(key, { data, expAt: now + 5 * 60_000 });
+  if (!data.length) { fp = null; try { data = await getSheetData(sheets, 'Master_Karyawan'); } catch { data = []; } }
+  _dataCache.set(key, { data, fp, expAt: now + 60_000 });
   return data;
 }
 
