@@ -532,8 +532,18 @@ async function dataDeteksiDini(auth) {
   const M = new Map(m.temuan.map((t) => [t.kode, t]));
   const area = new Map(m.lokasi.map((l) => [l.lokasi, l.jenis_area]));
   const [hz, ins, sbo, insiden] = await Promise.all([
-    sql`SELECT id, status_perbaikan, data FROM hazard_report WHERE coalesce(data->>'kode_temuan', '') <> ''`,
-    sql`SELECT id, jenis, status_perbaikan, data FROM inspection_report WHERE coalesce(data->>'kode_temuan', '') <> ''`,
+    // Hanya field yang dibaca di bawah — dulu `data` utuh (±2,4 MB) tiap hitung ulang.
+    sql`SELECT id, status_perbaikan, jsonb_strip_nulls(jsonb_build_object('tanggal_kejadian', data->'tanggal_kejadian',
+          'perusahaan_pic', data->'perusahaan_pic', 'perusahaan', data->'perusahaan', 'departemen_pic', data->'departemen_pic',
+          'departemen', data->'departemen', 'lokasi_bahaya', data->'lokasi_bahaya', 'sub_lokasi_bahaya', data->'sub_lokasi_bahaya',
+          'nik', data->'nik', 'batas_waktu', data->'batas_waktu', 'tanggal_closing', data->'tanggal_closing',
+          'keparahan', data->'keparahan', 'kode_temuan', data->'kode_temuan')) AS data
+        FROM hazard_report WHERE coalesce(data->>'kode_temuan', '') <> ''`,
+    sql`SELECT id, jenis, status_perbaikan, jsonb_strip_nulls(jsonb_build_object('tanggal_kejadian', data->'tanggal_kejadian',
+          'perusahaan_pic', data->'perusahaan_pic', 'perusahaan', data->'perusahaan', 'departemen_pic', data->'departemen_pic',
+          'departemen', data->'departemen', 'nik', data->'nik', 'batas_waktu', data->'batas_waktu',
+          'tanggal_closing', data->'tanggal_closing', 'kode_temuan', data->'kode_temuan')) AS data
+        FROM inspection_report WHERE coalesce(data->>'kode_temuan', '') <> ''`,
     sql`SELECT id, tgl_observasi, lokasi, perusahaan_pic, departemen_pic, perusahaan_observer, departemen_observer, nik_observer,
         status_perbaikan, batas_waktu, tanggal_closing, kode_temuan FROM sbo_report WHERE coalesce(kode_temuan, '') <> ''`.catch(() => []),
     sql`SELECT id, to_char(tanggal, 'YYYY-MM-DD') AS tanggal, perusahaan, lokasi, klasifikasi, kode_penyebab, data->>'kode_tambahan' AS kode2 FROM insiden`,
@@ -1593,9 +1603,27 @@ function _saringLaporan(auth, milik) {
   return { where: where.join(' AND ') || 'true', params };
 }
 
+// Baris laporan dengan cache per baris: DB dulu hanya mengirim id + xmin (versi baris, berubah tiap tulis),
+// lalu isi ditarik hanya untuk baris baru/berubah. Dulu 1 laporan berubah = ±2,5 MB ditarik ulang per admin.
+// Hak akses tetap dari `where` di DB tiap request; cache hanya menyimpan isi baris.
+// ponytail: cache di memori instance (cold start = tarik penuh), pakai cache bersama bila masih boros.
+const _barisLaporan = { hazard_report: new Map(), inspection_report: new Map() };
+async function _bacaLaporan(tabel, f) {
+  const sql = getSql(), cache = _barisLaporan[tabel];
+  const idx = await sql(`SELECT id, xmin::text AS v FROM ${tabel} WHERE ${f.where}`, f.params);
+  const perlu = idx.filter((r) => cache.get(r.id)?.v !== r.v).map((r) => r.id);
+  if (perlu.length) {
+    const jenis = tabel === 'inspection_report' ? 'jenis, ' : '';
+    const rows = await sql(`SELECT id, xmin::text AS v, ${jenis}data - 'tanda_tangan' - 'signature' AS data FROM ${tabel} WHERE id = ANY($1)`, [perlu]);
+    for (const id of perlu) cache.delete(id); // terhapus di antara dua query → tidak ikut
+    for (const r of rows) cache.set(r.id, r);
+  }
+  return idx.map((r) => cache.get(r.id)).filter(Boolean);
+}
+
 async function getHazardReports(sheets, auth, milik) {
   const f = _saringLaporan(auth, milik);
-  let result = (await getSql()(`SELECT data FROM hazard_report WHERE ${f.where}`, f.params))
+  let result = (await _bacaLaporan('hazard_report', f))
     .map(r => _stripHeavy({ ...r.data, report_type: 'HAZARD' }))
     .filter(obj => String(obj.id || '').trim());
   // Scope by company — hanya SUPER_ADMIN yang bisa lihat semua perusahaan
@@ -1608,7 +1636,7 @@ async function getHazardReports(sheets, auth, milik) {
 
 async function getInspectionReports(sheets, auth, milik) {
   const f = _saringLaporan(auth, milik);
-  let data = (await getSql()(`SELECT jenis, data FROM inspection_report WHERE ${f.where}`, f.params))
+  let data = (await _bacaLaporan('inspection_report', f))
     .map(r => _stripHeavy({ ...r.data, report_type: 'INSPECTION', inspection_sheet: r.jenis }))
     .filter(obj => String(obj.id || '').trim());
   // Scope by company — hanya SUPER_ADMIN yang bisa lihat semua perusahaan
