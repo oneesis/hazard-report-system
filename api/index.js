@@ -9,6 +9,7 @@ const jwt = require('jsonwebtoken');
 const webPush = require('web-push');
 const { parseRosterCsv } = require('../lib/roster');
 const { rencanakanAlur } = require('../lib/alur-laporan');
+const { rencanakanRekap } = require('../lib/rekap-mingguan');
 
 // [PUSH-START] VAPID setup — lazy init agar tidak crash jika env belum diset
 let _vapidSet = false;
@@ -2936,13 +2937,21 @@ async function reviewActionPlan(sheets, data, sheetName, auth) {
   return { status: 'success', message: decision === 'approved' ? 'Rencana disetujui.' : 'Rencana ditolak, PIC akan merevisi.' };
 }
 
-async function updateReport(sheets, data, sheetName, folderSuffix, auth) {
+// Pelapor sekaligus PIC (dicocokkan lewat NIK akun) — closing-nya tak perlu konfirmasi diri sendiri (C2, 2026-12-22).
+function _closingSendiri(row, auth) {
+  const nik = String(auth?.nik || '').trim();
+  return !!nik && String(row.nik || '').trim() === nik && String(row.nik_pic || '').trim() === nik;
+}
+
+async function updateReport(sheets, data, sheetName, folderSuffix, auth, fotoSiap = '') {
   const rowObj = await _reportFind(sheetName, data.id);
   if (!rowObj) throw new Error('Data tidak ditemukan.');
   if (auth) assertReportRole(rowObj, auth, 'pic');
+  const sendiri = sheetName !== 'SBO_Report' && data.status_perbaikan === 'FOLLOWUP' && _closingSendiri(rowObj, auth);
+  if (sendiri) Object.assign(data, { status_perbaikan: 'CLOSED', closing_status: 'confirmed' });
 
-  let fotoPerbaikanUrl = '';
-  if (data.upload_foto_perbaikan_pic) {
+  let fotoPerbaikanUrl = fotoSiap; // closing massal: foto sudah diunggah sekali untuk semua laporan
+  if (!fotoSiap && data.upload_foto_perbaikan_pic) {
     const closingParent = process.env.FOLDER_CLOSING_ID || process.env.FOLDER_HAZARD_ID;
     const closingFolder = await driveSubfolderId(closingParent, sheetName === 'Hazard_Report' ? 'HR' : 'INS');
     fotoPerbaikanUrl = await saveMultipleImagesToDrive(data.upload_foto_perbaikan_pic, closingFolder, data.id + folderSuffix);
@@ -2956,13 +2965,14 @@ async function updateReport(sheets, data, sheetName, folderSuffix, auth) {
   if (data.status_perbaikan === 'CLOSED') fields['TANGGAL CLOSING'] = new Date().toISOString();
   if (data.closing_status) fields['CLOSING_STATUS'] = data.closing_status;
   if (data.closing_status === 'pending_review') fields['CLOSING_SUBMITTED_AT'] = new Date().toISOString();
+  if (sendiri) Object.assign(fields, { CLOSING_REVIEWED_AT: new Date().toISOString(), CLOSING_REVIEW_COMMENT: 'Pelapor = PIC: ditutup langsung tanpa konfirmasi.' });
   await _reportSet(sheetName, data.id, fields);
-  if (data.status_perbaikan === 'FOLLOWUP' && sheetName !== 'SBO_Report') {
+  if ((data.status_perbaikan === 'FOLLOWUP' || sendiri) && sheetName !== 'SBO_Report') {
     await _bekukanTtdPic(data.id, rowObj['nik_pic'], rowObj['nama_pic']).catch((e) => console.error('[ttd closing]', e.message));
   }
 
-  // [PUSH-START] — push/WA ke pelapor saat laporan FOLLOWUP atau CLOSED
-  if (data.status_perbaikan === 'CLOSED' || data.status_perbaikan === 'FOLLOWUP') {
+  // [PUSH-START] — push/WA ke pelapor saat laporan FOLLOWUP atau CLOSED (pelapor = PIC: tak perlu dikabari)
+  if (!sendiri && (data.status_perbaikan === 'CLOSED' || data.status_perbaikan === 'FOLLOWUP')) {
     const reporterNik = rowObj['nik_observer'] || rowObj['nik'] || rowObj['nik_pelapor'] || '';
     const isSBO = sheetName === 'SBO_Report';
     const detailUrl = isSBO ? `https://sap-ebl.vercel.app/sbo.html` : `https://sap-ebl.vercel.app/laporan-detail.html?id=${data.id}`;
@@ -2985,7 +2995,58 @@ async function updateReport(sheets, data, sheetName, folderSuffix, auth) {
     }
   }
   // [PUSH-END]
-  return { status: 'success', message: 'Laporan berhasil diperbarui.', id: data.id, foto_perbaikan_url: fotoPerbaikanUrl };
+  return { status: 'success', message: 'Laporan berhasil diperbarui.', id: data.id, foto_perbaikan_url: fotoPerbaikanUrl, closed: sendiri };
+}
+
+// Closing sekaligus (C3, 2026-12-22): PIC menutup beberapa laporan dengan satu catatan + foto (menu Tugas Saya).
+// Syarat per laporan sama dengan closing satuan: rencana sudah disetujui, atau pelapor = PIC (C2).
+// Foto diunggah SEKALI per jenis (HR/INS) lalu URL-nya dipakai semua laporan.
+const MAKS_CLOSING_MASSAL = 20;
+async function closingMassal(sheets, auth, data) {
+  const items = Array.isArray(data.items) ? data.items : [];
+  const catatan = String(data.catatan_closing || '').trim();
+  const foto = Array.isArray(data.foto) ? data.foto.filter(Boolean) : [];
+  if (!items.length) throw new Error('Pilih minimal satu laporan.');
+  if (items.length > MAKS_CLOSING_MASSAL) throw new Error(`Maksimal ${MAKS_CLOSING_MASSAL} laporan sekali kirim.`);
+  if (!catatan) throw new Error('Catatan closing wajib diisi.');
+  if (!foto.length) throw new Error('Foto perbaikan (after) wajib diunggah.');
+
+  const siap = []; // cek semua dulu — satu saja tak memenuhi syarat, tidak ada yang diubah
+  for (const it of items) {
+    const id = String(it?.id || '').trim();
+    const sheet = it?.inspection_sheet ? String(it.inspection_sheet).trim().toUpperCase() : 'Hazard_Report';
+    if (sheet !== 'Hazard_Report' && !INSPECTION_SHEETS.includes(sheet)) throw new Error(`${id}: jenis inspeksi tidak valid.`);
+    const row = await _reportFind(sheet, id);
+    if (!row) throw new Error(`${id}: laporan tidak ditemukan.`);
+    assertReportRole(row, auth, 'pic');
+    const st = String(row.status_perbaikan || 'OPEN').toUpperCase();
+    if (st === 'CLOSED' || st === 'FOLLOWUP') throw new Error(`${id}: sudah tahap closing.`);
+    if (row.pic_dispute?.status === 'PENDING') throw new Error(`${id}: PIC sedang dipersoalkan.`);
+    if (String(row.plan_status || '').toLowerCase() !== 'approved' && !_closingSendiri(row, auth))
+      throw new Error(`${id}: rencana tindakan belum disetujui pelapor.`);
+    siap.push({ id, sheet });
+  }
+
+  const induk = process.env.FOLDER_CLOSING_ID || process.env.FOLDER_HAZARD_ID;
+  const url = {};
+  for (const jenis of new Set(siap.map((s) => (s.sheet === 'Hazard_Report' ? 'HR' : 'INS')))) {
+    url[jenis] = await saveMultipleImagesToDrive(foto, await driveSubfolderId(induk, jenis), `MASSAL-${Date.now()}-${jenis}-Closing`);
+    if (!url[jenis]) throw new Error('Foto gagal diunggah. Coba lagi.');
+  }
+
+  const hasil = { ditutup: 0, menunggu: 0, gagal: [] };
+  for (let i = 0; i < siap.length; i += 5) { // 5 sekaligus: tiap laporan kirim email/push ke pelapor
+    await Promise.all(siap.slice(i, i + 5).map(async (s) => {
+      try {
+        const r = await updateReport(sheets, { id: s.id, catatan_closing: catatan, status_perbaikan: 'FOLLOWUP', closing_status: 'pending_review' },
+          s.sheet, s.sheet === 'Hazard_Report' ? '-Closing' : '-Inspection-Closing', auth, url[s.sheet === 'Hazard_Report' ? 'HR' : 'INS']);
+        hasil[r.closed ? 'ditutup' : 'menunggu']++;
+      } catch (e) { hasil.gagal.push(`${s.id}: ${e.message}`); }
+    }));
+  }
+  const bagian = [hasil.menunggu && `${hasil.menunggu} menunggu konfirmasi pelapor`, hasil.ditutup && `${hasil.ditutup} langsung selesai`].filter(Boolean).join(', ');
+  return { status: hasil.gagal.length && !bagian ? 'error' : 'success', ...hasil,
+    message: `Closing terkirim: ${bagian || '0 laporan'}.${hasil.gagal.length ? ` Gagal ${hasil.gagal.length}: ${hasil.gagal.join('; ')}` : ''}` };
 }
 
 async function ensureClosingColumns(sheets, sheetName) {
@@ -3227,6 +3288,69 @@ async function cronAlurLaporan({ dry = false, batasMs = 45000 } = {}) {
 
 // Dipakai api/cron-kuis-st.js (cron harian).
 const cronKuisST = () => kirimNotifKuisST(getClients().sheets);
+
+// Rekap mingguan Senin pagi (C5, 2026-12-22) — laporan Hazard/Inspeksi OPEN/PROGRESS: email + push ke tiap PIC,
+// ke Dept Head (atau Section Head bila roster tak punya Dept Head) per departemen PIC, dan ringkasan ke SHE.
+async function cronRekapMingguan({ dry = false, batasMs = 240000 } = {}) {
+  const sql = getSql();
+  const { sheets } = getClients();
+  const mulai = Date.now();
+  const kolom = `id, status_perbaikan AS status, data->>'nik_pic' AS nik_pic, data->>'nama_pic' AS nama_pic,
+    data->>'departemen_pic' AS dep, coalesce(data->>'perusahaan_pic', data->>'perusahaan') AS pt, data->>'batas_waktu' AS batas,
+    coalesce(data->>'lokasi_bahaya', data->>'lokasi', '') AS lokasi, lower(coalesce(data->>'plan_status', '')) AS plan,
+    (data->>'nik' <> '' AND data->>'nik' = data->>'nik_pic') AS sendiri`;
+  const saring = `upper(coalesce(nullif(status_perbaikan, ''), 'OPEN')) IN ('OPEN', 'PROGRESS') AND coalesce(data->'pic_dispute'->>'status', '') <> 'PENDING'`;
+  const [hz, ins, roster] = await Promise.all([
+    sql(`SELECT ${kolom} FROM hazard_report WHERE ${saring}`, []),
+    sql(`SELECT ${kolom} FROM inspection_report WHERE ${saring}`, []),
+    _karyawanRows(sheets),
+  ]);
+  const today = todayJakarta();
+  const r = rencanakanRekap([...hz, ...ins], roster, today);
+  if (dry) return { dry: true, total: r.total, telat: r.telat, pic: r.pic.length,
+    departemen: r.departemen.map((d) => ({ dep: `${d.pt} ${d.dep}`, n: d.list.length, kepala: d.kepala.map((k) => k.nama).join(', ') || '-' })) };
+
+  const APP = 'https://sap-ebl.vercel.app';
+  const baris = (l) => `- ${l.id} · ${l.lokasi || '-'} · ${l.telat ? `terlambat ${l.telat} hari` : `batas ${String(l.batas || '-').slice(0, 10)}`} · ${l.langkah}`;
+  const daftar = (arr, maks) => arr.slice(0, maks).map(baris).join('\n') + (arr.length > maks ? `\n... dan ${arr.length - maks} laporan lainnya` : '');
+  const nTelat = (arr) => arr.filter((l) => l.telat > 0).length;
+  const perPic = (arr) => {
+    const m = new Map();
+    for (const l of arr) { const x = m.get(l.nama_pic) || [0, 0]; x[0]++; if (l.telat) x[1]++; m.set(l.nama_pic, x); }
+    return [...m].sort((a, b) => b[1][0] - a[1][0]).map(([n, [t, o]]) => `- ${n}: ${t} laporan${o ? ` (${o} terlambat)` : ''}`).join('\n');
+  };
+
+  const kirim = []; // { orang, subjek, teks, url }
+  for (const p of r.pic) {
+    const o = nTelat(p.list);
+    kirim.push({ orang: { nik: p.nik, nama: p.nama }, url: `${APP}/tugas-saya.html`,
+      subjek: `[ONE-SAP] Rekap mingguan: ${p.list.length} laporan menunggu tindakanmu${o ? ` (${o} terlambat)` : ''}`,
+      teks: `Halo ${p.nama}, berikut laporan yang masih Open/Progress dengan kamu sebagai PIC:\n\n${daftar(p.list, 40)}\n\n`
+        + `Buka menu Tugas Saya di ONE-SAP. Laporan yang siap closing bisa ditutup sekaligus dengan satu foto perbaikan.` });
+  }
+  for (const d of r.departemen) {
+    const o = nTelat(d.list);
+    for (const k of d.kepala) kirim.push({ orang: { nik: k.nik, nama: k.nama }, url: `${APP}/index-home.html`,
+      subjek: `[ONE-SAP] Rekap mingguan ${d.dep}: ${d.list.length} laporan belum selesai${o ? ` (${o} terlambat)` : ''}`,
+      teks: `Halo ${k.nama}, laporan Hazard & Inspeksi di departemen ${d.dep} (${d.pt}) yang masih Open/Progress: ${d.list.length} laporan, ${o} terlambat.\n\n`
+        + `Per PIC:\n${perPic(d.list)}\n\nPaling lama terlambat:\n${daftar(d.list, 15)}\n\nMohon bantu dorong PIC di departemenmu untuk menyelesaikannya.` });
+  }
+  const ringkas = r.departemen.map((d) => `- ${d.pt} ${d.dep}: ${d.list.length} laporan, ${nTelat(d.list)} terlambat · kepala: ${d.kepala.map((k) => k.nama).join(', ') || 'TIDAK ADA di roster'}`).join('\n');
+  const subjekShe = `[ONE-SAP] Rekap mingguan: ${r.total} laporan Open/Progress (${r.telat} terlambat)`;
+  const teksShe = `Rekap per departemen PIC (dikirim juga ke tiap PIC dan kepala departemennya):\n\n${ringkas}`;
+  const sheHead = roster.find((x) => String(x.DEPARTEMEN || '').trim().toUpperCase() === 'SHE' && /SECTION HEAD/i.test(x.JABATAN || '') && String(x.ROLE || '').toUpperCase() !== 'DELETED');
+  if (sheHead?.NIK) kirim.push({ orang: { nik: String(sheHead.NIK), nama: sheHead.NAMA }, subjek: subjekShe, teks: teksShe, url: `${APP}/eskalasi.html` });
+
+  const hasil = { pic: r.pic.length, kepala: kirim.length - r.pic.length - (sheHead?.NIK ? 1 : 0), email: 0, terpotong: false };
+  await _sendMail(PIC_DISPUTE_EMAIL, subjekShe, teksShe, `${APP}/eskalasi.html`).catch(() => {});
+  for (let i = 0; i < kirim.length; i += 4) { // 4 sekaligus: Gmail SMTP
+    if (Date.now() - mulai > batasMs) { hasil.terpotong = true; break; }
+    const rs = await Promise.all(kirim.slice(i, i + 4).map((k) => _notifyPerson(sheets, k.orang, k.subjek, k.teks, k.url).catch(() => ({}))));
+    hasil.email += rs.filter((x) => x.email).length;
+  }
+  console.log('[rekap-mingguan]', JSON.stringify(hasil));
+  return hasil;
+}
 
 // ===== SSO ONEESIS =====
 // Spesifikasi: oneesis-home/docs/prompt-sso-aplikasi.md (Tahap B). Login NRP/SID + password
@@ -4610,6 +4734,7 @@ module.exports = async (req, res) => {
           }
           break;
         }
+        case 'closingMassal':       result = await closingMassal(sheets, authUser, data); break;
         case 'disputePic':          result = await disputePic(sheets, authUser, data); break;
         case 'ajukanPerpanjangan':  result = await ajukanPerpanjangan(sheets, authUser, data); break;
         case 'putuskanPerpanjangan': result = await putuskanPerpanjangan(sheets, authUser, data); break;
@@ -4704,6 +4829,7 @@ module.exports = async (req, res) => {
 };
 module.exports.cronKuisST = cronKuisST;
 module.exports.cronAlurLaporan = cronAlurLaporan;
+module.exports.cronRekapMingguan = cronRekapMingguan;
 module.exports.cronDeteksiDini = cronDeteksiDini; // tahap 5: cuaca + peringatan dini (cron-deadline)
 module.exports.simpanLaporanBulanan = simpanLaporanBulanan; // tahap 6 (cron; isi ulang manual)
 module.exports._dataDeteksiDini = dataDeteksiDini;

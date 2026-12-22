@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300..900&display=swap" rel="stylesheet">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Tugas Saya - ONE-SAP</title>
+  <meta name="theme-color" content="#00205B">
+  <link rel="icon" href="assets/Logo EBL.png" type="image/png" />
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="layout.css">
+  <link rel="stylesheet" href="tugas-saya.css">
+  <link rel="manifest" href="manifest.json">
+  <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+  <link rel="preload" as="style" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" onload="this.onload=null;this.rel='stylesheet'">
+  <noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"></noscript>
+</head>
+<body>
+
+<div class="app-layout">
+  <aside id="appSidebar" class="app-sidebar"></aside>
+  <div id="sidebarOverlay" class="sidebar-overlay"></div>
+
+  <div class="app-main">
+    <div class="app-topbar">
+      <button class="app-topbar-toggle" onclick="toggleSidebar()" aria-label="Menu"><i class="fa-solid fa-bars"></i></button>
+      <span id="appTopbarTitle" class="app-topbar-title">Tugas Saya</span>
+      <div id="notificationBell"></div>
+      <div id="userProfile" class="user-menu"></div>
+    </div>
+
+    <div class="ts-content">
+      <div class="halaman-band"><div><h1><i class="fa-solid fa-clipboard-check"></i> Tugas Saya</h1><p>Laporan Hazard &amp; Inspeksi dengan kamu sebagai PIC, yang paling terlambat di atas</p></div></div>
+
+      <div class="ts-ringkas">
+        <div class="ts-angka"><b id="tsTotal">-</b><span>Belum selesai</span></div>
+        <div class="ts-angka ts-angka--telat"><b id="tsTelat">-</b><span>Terlambat</span></div>
+        <div class="ts-angka ts-angka--siap"><b id="tsSiap">-</b><span>Siap closing</span></div>
+      </div>
+
+      <div id="tsIsi"><p class="ts-kosong"><i class="fa-solid fa-spinner fa-spin"></i> Memuat...</p></div>
+    </div>
+
+    <div id="tsBar" class="ts-bar" hidden>
+      <span id="tsBarN"></span>
+      <button type="button" class="ts-btn ts-btn--sec" id="tsBarBatal">Batal</button>
+      <button type="button" class="ts-btn" id="tsBarKirim"><i class="fa-solid fa-camera"></i> Closing sekaligus</button>
+    </div>
+
+    <nav id="mobileBottomNav" class="mobile-bottom-nav"></nav>
+  </div>
+</div>
+
+<dialog id="tsDialog" class="ts-dialog" aria-labelledby="tsDlgJudul">
+  <form id="tsForm">
+    <h2 id="tsDlgJudul">Closing</h2>
+    <ul id="tsDlgList" class="ts-dlg-list"></ul>
+    <label class="ts-label" for="tsCatatan">Catatan closing <span class="required">*</span></label>
+    <textarea id="tsCatatan" rows="3" maxlength="1000" required placeholder="Apa yang sudah diperbaiki?"></textarea>
+    <label class="ts-label">Foto perbaikan (after) <span class="required">*</span></label>
+    <label class="ts-foto-btn"><i class="fa-solid fa-camera"></i> Ambil atau pilih foto
+      <input id="tsFotoInput" type="file" accept="image/*" multiple>
+    </label>
+    <div id="tsPreview" class="ts-preview"></div>
+    <p class="ts-info">Satu catatan dan foto dipakai untuk semua laporan di atas. Pelapor diminta konfirmasi; bila kamu sendiri pelapornya, laporan langsung selesai.</p>
+    <div class="ts-dlg-aksi">
+      <button type="button" class="ts-btn ts-btn--sec" id="tsBatal">Batal</button>
+      <button type="submit" class="ts-btn" id="tsKirim"><i class="fa-solid fa-paper-plane"></i> Kirim closing</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" class="toast"></div>
+
+<script src="auth.js"></script>
+<script src="layout.js"></script>
+<script src="push-notif.js"></script>
+<script src="reports-utils.js"></script>
+<script src="notifications.js"></script>
+<script src="tugas-saya.js"></script>
+<script>
+  requireLogin();
+  window.addEventListener('DOMContentLoaded', () => {
+    if (getCurrentUser()?.pantau) { window.location.href = 'index-home.html'; return; }
+    renderUserProfile();
+    tsMuat();
+  });
+</script>
+</body>
+</html>

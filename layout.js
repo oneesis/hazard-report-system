@@ -13,6 +13,7 @@
     'kelola-master.html':'kelola-master',
     'deteksi-dini.html': 'deteksi-dini',
     'laporan-detail.html':'laporan-detail',
+    'tugas-saya.html':   'tugas-saya',
     'capaian-sap.html':  'capaian-sap',
     'sbo.html':          'sbo',
     'sbo-form.html':     'sbo',
@@ -33,6 +34,7 @@
     'kelola-master':  'Kelola Master',
     'deteksi-dini':   'Deteksi Dini',
     'laporan-detail': 'Detail Laporan',
+    'tugas-saya':     'Tugas Saya',
     'capaian-sap':    'Capaian SAP',
     'sbo':            'Safe Behavior Observation',
     'safety_talk':    'Safety Talk',
@@ -78,6 +80,7 @@
 
       <nav class="sidebar-nav">
         ${navItem('index-home.html', 'fa-house',              'Beranda',       'beranda',   active)}
+        ${pantau ? '' : navItem('tugas-saya.html', 'fa-clipboard-check', 'Tugas Saya', 'tugas-saya', active)}
         ${navItem('index.html',      'fa-triangle-exclamation','Hazard Report','hazard',    active)}
         ${navItem('inspection.html', 'fa-list-check',          'Inspeksi',      'inspeksi',  active)}
         ${navItem('dashboard.html',   'fa-chart-simple',  'Dashboard',   'dashboard',   active)}
@@ -159,6 +162,7 @@
     // bottom nav agar tak dobel). Bottom nav = navigasi/pemantauan.
     el.innerHTML = `
       ${mbnLink('index-home.html','fa-house','Beranda','beranda')}
+      ${user?.pantau ? '' : mbnLink('tugas-saya.html','fa-clipboard-check','Tugas','tugas-saya')}
       ${mbnLink('dashboard.html','fa-chart-simple','Dashboard','dashboard')}
       ${mbnLink('capaian-sap.html','fa-trophy','Capaian','capaian-sap')}
       <a href="#" class="mbn-item" onclick="openMobileProfileSheet();return false;">

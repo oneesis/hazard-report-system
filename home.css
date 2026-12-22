@@ -1468,3 +1468,8 @@ body:has(.home-hero) { margin: 0; }
 .sap-ach-header { flex-wrap: nowrap; }
 @media (max-width: 360px) { .sap-ach-header { flex-wrap: wrap; } }
 @media (max-width: 360px) { .mod-bar { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+/* Tautan ke Tugas Saya di kotak "Perlu Tindakan" (C4, 2026-12-22) */
+.action-banner-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ab-tugas-link { margin-left: auto; font-size: .78rem; font-weight: 700; color: #00205B; text-decoration: none; padding: 6px 10px; border-radius: 8px; background: #fff; border: 1px solid #fcd34d; text-transform: none; letter-spacing: 0; }
+.ab-tugas-link:hover { background: #fffbeb; }

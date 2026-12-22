@@ -280,8 +280,12 @@ function renderDetail(r) {
   const tanggalR     = getReportValue(r, ['tanggal_rencana', 'TANGGAL_RENCANA'], '') || '';
   const rejComment   = getReportValue(r, ['plan_review_comment', 'PLAN_REVIEW_COMMENT'], '') || '';
 
+  // C2 (2026-12-22): pelapor sekaligus PIC (NIK) — tanpa rencana & konfirmasi diri sendiri, langsung closing.
+  const myNik   = String(user?.nik || '').trim();
+  const sendiri = !!myNik && String(r.nik || '').trim() === myNik && String(r.nik_pic || '').trim() === myNik;
+
   // Panel A: untuk PIC atau admin, status OPEN, belum ada rencana
-  const inPlanningPhase = (isAdmin || isPic(r)) && status === 'OPEN' &&
+  const inPlanningPhase = !sendiri && (isAdmin || isPic(r)) && status === 'OPEN' &&
     planStatus !== 'pending_review' && planStatus !== 'approved';
   const showPlanForm = inPlanningPhase;
   if (showPlanForm) {
@@ -295,7 +299,7 @@ function renderDetail(r) {
   }
 
   // Panel B: Pelapor review saat plan pending_review
-  const showReviewForm = status !== 'CLOSED' && status !== 'FOLLOWUP' &&
+  const showReviewForm = !sendiri && status !== 'CLOSED' && status !== 'FOLLOWUP' &&
     (isAdmin || isPelapor(r)) && planStatus === 'pending_review';
   if (showReviewForm) {
     document.getElementById('reviewForm').style.display = '';
@@ -306,6 +310,7 @@ function renderDetail(r) {
   // Panel C: Closing form — admin/PIC saat plan approved; read-only saat FOLLOWUP/CLOSED
   const showClosingForm = (isAdmin && !inPlanningPhase && status !== 'CLOSED' && status !== 'FOLLOWUP') ||
     (isPic(r) && planStatus === 'approved' && status !== 'CLOSED') ||
+    (sendiri && status !== 'CLOSED') ||
     status === 'CLOSED' || status === 'FOLLOWUP';
   if (showClosingForm) {
     document.getElementById('closingForm').style.display = '';
@@ -567,7 +572,7 @@ async function submitDetailClosing() {
     detailReport.catatan_closing   = note;
     detailReport.tanggal_closing   = payload.tanggal_closing;
 
-    showToast('Status berhasil diupdate!');
+    showToast(result.closed ? 'Laporan ditutup.' : 'Closing terkirim, menunggu konfirmasi pelapor.');
     setTimeout(() => window.location.reload(), 1200);
 
   } catch (e) {

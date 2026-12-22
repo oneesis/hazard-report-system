@@ -552,7 +552,10 @@ body:has(.app-layout) {
    DYNAMIC MOBILE NAV (rendered by layout.js)
    ============================================= */
 #mobileBottomNav {
-  grid-template-columns: repeat(4, 1fr);
+  /* jumlah kolom mengikuti jumlah menu (4–5: "Tugas" disembunyikan untuk akun pantau) */
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
 }
 
 .mbn-item {

@@ -20,11 +20,13 @@
     "api/index.js":           { "maxDuration": 60 },
     "api/cron-deadline.js":   { "maxDuration": 120 },
     "api/cron-sap-reminder.js": { "maxDuration": 120 },
-    "api/cron-kuis-st.js":    { "maxDuration": 60 }
+    "api/cron-kuis-st.js":    { "maxDuration": 60 },
+    "api/cron-rekap-mingguan.js": { "maxDuration": 300 }
   },
   "crons": [
     { "path": "/api/cron-deadline", "schedule": "0 22 * * *" },
     { "path": "/api/cron-sap-reminder", "schedule": "0 1 * * *" },
-    { "path": "/api/cron-kuis-st", "schedule": "30 23 * * *" }
+    { "path": "/api/cron-kuis-st", "schedule": "30 23 * * *" },
+    { "path": "/api/cron-rekap-mingguan", "schedule": "0 23 * * 0" }
   ]
 }

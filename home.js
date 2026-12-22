@@ -624,6 +624,8 @@ function computeActionItems(reports, user) {
     const namaRep = String(r.nama || r.nama_pelapor || '').trim().toLowerCase();
     const asRep   = cocokOrang(nikRep, namaRep, nik, nama);
 
+    // C2: pelapor sekaligus PIC langsung ke closing (tanpa rencana & konfirmasi diri sendiri)
+    if (asPic && asRep && nikPic && status !== 'FOLLOWUP') { closing.push(r); continue; }
     if (asPic && planStatus === 'rejected')         rejected.push(r);
     if (asPic && status === 'OPEN' && !planStatus)  rencana.push(r);
     if (asRep && planStatus === 'pending_review')    review.push(r);
@@ -635,7 +637,7 @@ function computeActionItems(reports, user) {
   if (rejected.length) items.push({ reports: rejected, label: 'Rencana kamu ditolak',      hint: 'Revisi rencana perbaikan segera',      color: 'red',    icon: 'fa-circle-xmark' });
   if (rencana.length)  items.push({ reports: rencana,  label: 'Perlu rencana tindakan',    hint: 'Kamu PIC — isi rencana perbaikannya',  color: 'orange', icon: 'fa-pen-to-square' });
   if (review.length)   items.push({ reports: review,   label: 'Rencana PIC perlu ditinjau', hint: 'Setujui atau tolak rencana dari PIC',  color: 'blue',   icon: 'fa-magnifying-glass' });
-  if (closing.length)  items.push({ reports: closing,  label: 'Siap untuk closing',        hint: 'Rencana disetujui — kirim bukti closing', color: 'green', icon: 'fa-flag-checkered' });
+  if (closing.length)  items.push({ reports: closing,  label: 'Siap untuk closing',        hint: 'Kirim foto perbaikan — bisa sekaligus di Tugas Saya', color: 'green', icon: 'fa-flag-checkered' });
   return items;
 }
 
@@ -687,7 +689,7 @@ function renderActionBanner(reports) {
 
   el.style.display = '';
   el.innerHTML = `<div class="action-banner">
-    <div class="action-banner-title"><i class="fa-solid fa-circle-exclamation"></i> Perlu Tindakan Kamu</div>
+    <div class="action-banner-title"><i class="fa-solid fa-circle-exclamation"></i> Perlu Tindakan Kamu <a href="tugas-saya.html" class="ab-tugas-link">Buka Tugas Saya <i class="fa-solid fa-arrow-right"></i></a></div>
     ${items.map((it, i) => `
       <div class="action-banner-item action-banner-item--${it.color}" data-ab="${i}">
         <div class="ab-header" onclick="toggleActionItem(${i})">
