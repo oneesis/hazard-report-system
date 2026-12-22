@@ -9,7 +9,7 @@ const jwt = require('jsonwebtoken');
 const webPush = require('web-push');
 const { parseRosterCsv } = require('../lib/roster');
 const { rencanakanAlur } = require('../lib/alur-laporan');
-const { rencanakanRekap } = require('../lib/rekap-mingguan');
+const { rencanakanRekap, htmlEmailPic, htmlEmailKepala, htmlEmailShe } = require('../lib/rekap-mingguan');
 
 // [PUSH-START] VAPID setup — lazy init agar tidak crash jika env belum diset
 let _vapidSet = false;
@@ -2615,24 +2615,26 @@ function _isDisputePic(d, auth, me) {
   return !!(d.pic.nama && nm && String(d.pic.nama).trim().toLowerCase() === nm);
 }
 
-async function _sendMail(to, subject, text, url) {
+// html: isi email siap pakai (mis. tabel rekap mingguan); tanpa itu teks biasa dijadikan HTML.
+async function _sendMail(to, subject, text, url, html) {
   const t = _getMailer();
   if (!t || !to) return false;
   const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
   await t.sendMail({
     from: `ONE-SAP <${process.env.GMAIL_SENDER}>`, to, subject,
     text: url ? `${text}\n\n${url}` : text,
-    html: `<div style="font-family:Arial,sans-serif;max-width:520px;margin:auto">
+    html: `<div style="font-family:Arial,sans-serif;max-width:${html ? 760 : 520}px;margin:auto">
       <h2 style="color:#00205B;margin:0 0 12px">ONE-SAP</h2>
-      <div style="white-space:pre-line;color:#0f172a;font-size:14px;line-height:1.55">${esc(text)}</div>
-      ${url ? `<p style="margin:20px 0"><a href="${url}" style="background:#00205B;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:700">Buka Laporan</a></p>` : ''}
+      ${html ? `<div style="color:#0f172a;font-size:14px;line-height:1.55">${html}</div>`
+        : `<div style="white-space:pre-line;color:#0f172a;font-size:14px;line-height:1.55">${esc(text)}</div>`}
+      ${url ? `<p style="margin:20px 0"><a href="${url}" style="background:#00205B;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:700">${html ? 'Buka ONE-SAP' : 'Buka Laporan'}</a></p>` : ''}
     </div>`,
   });
   return true;
 }
 
 // Kirim ke satu orang lewat semua kanal yang tersedia (email, WA, push) — best-effort.
-async function _notifyPerson(sheets, person, subject, text, url, { push = true } = {}) {
+async function _notifyPerson(sheets, person, subject, text, url, { push = true, html } = {}) {
   let k = person.nik ? await _rosterByNik(person.nik) : null;
   if (!k && person.nama) {
     k = (await getSql()`SELECT data FROM karyawan WHERE upper(data->>'NAMA') = upper(${String(person.nama).trim()}) LIMIT 1`)[0]?.data || null;
@@ -2643,7 +2645,7 @@ async function _notifyPerson(sheets, person, subject, text, url, { push = true }
   // Teks pesan lama berformat WA (*tebal*, baris 🔗 link) → dibersihkan untuk email.
   const teksEmail = String(text).replace(/\*/g, '').replace(/\n?🔗[^\n]*/g, '').trim();
   const [rEmail] = await Promise.allSettled([
-    email && _sendMail(email, subject, teksEmail, url),
+    email && _sendMail(email, subject, teksEmail, url, html),
     wa && process.env.WA_ENABLED === '1' && sendWaNotification(wa, `${text}\n\n🔗 ${url}`),
     push && nik && sendPushToNik(sheets, String(nik), { title: subject, body: teksEmail.slice(0, 140), url }),
   ]);
@@ -3298,11 +3300,12 @@ async function cronRekapMingguan({ dry = false, batasMs = 240000 } = {}) {
   const kolom = `id, status_perbaikan AS status, data->>'nik_pic' AS nik_pic, data->>'nama_pic' AS nama_pic,
     data->>'departemen_pic' AS dep, coalesce(data->>'perusahaan_pic', data->>'perusahaan') AS pt, data->>'batas_waktu' AS batas,
     coalesce(data->>'lokasi_bahaya', data->>'lokasi', '') AS lokasi, lower(coalesce(data->>'plan_status', '')) AS plan,
+    left(coalesce(data->>'deskripsi_bahaya', data->>'temuan_inspeksi', ''), 200) AS "desc",
     (data->>'nik' <> '' AND data->>'nik' = data->>'nik_pic') AS sendiri`;
   const saring = `upper(coalesce(nullif(status_perbaikan, ''), 'OPEN')) IN ('OPEN', 'PROGRESS') AND coalesce(data->'pic_dispute'->>'status', '') <> 'PENDING'`;
   const [hz, ins, roster] = await Promise.all([
     sql(`SELECT ${kolom} FROM hazard_report WHERE ${saring}`, []),
-    sql(`SELECT ${kolom} FROM inspection_report WHERE ${saring}`, []),
+    sql(`SELECT ${kolom}, jenis FROM inspection_report WHERE ${saring}`, []),
     _karyawanRows(sheets),
   ]);
   const today = todayJakarta();
@@ -3320,17 +3323,17 @@ async function cronRekapMingguan({ dry = false, batasMs = 240000 } = {}) {
     return [...m].sort((a, b) => b[1][0] - a[1][0]).map(([n, [t, o]]) => `- ${n}: ${t} laporan${o ? ` (${o} terlambat)` : ''}`).join('\n');
   };
 
-  const kirim = []; // { orang, subjek, teks, url }
+  const kirim = []; // { orang, subjek, teks, url, html } — teks = cadangan & isi notifikasi HP
   for (const p of r.pic) {
     const o = nTelat(p.list);
-    kirim.push({ orang: { nik: p.nik, nama: p.nama }, url: `${APP}/tugas-saya.html`,
+    kirim.push({ orang: { nik: p.nik, nama: p.nama }, url: `${APP}/tugas-saya.html`, html: htmlEmailPic(p, APP),
       subjek: `[ONE-SAP] Rekap mingguan: ${p.list.length} laporan menunggu tindakanmu${o ? ` (${o} terlambat)` : ''}`,
       teks: `Halo ${p.nama}, berikut laporan yang masih Open/Progress dengan kamu sebagai PIC:\n\n${daftar(p.list, 40)}\n\n`
         + `Buka menu Tugas Saya di ONE-SAP. Laporan yang siap closing bisa ditutup sekaligus dengan satu foto perbaikan.` });
   }
   for (const d of r.departemen) {
     const o = nTelat(d.list);
-    for (const k of d.kepala) kirim.push({ orang: { nik: k.nik, nama: k.nama }, url: `${APP}/index-home.html`,
+    for (const k of d.kepala) kirim.push({ orang: { nik: k.nik, nama: k.nama }, url: `${APP}/index-home.html`, html: htmlEmailKepala({ ...d, nama: k.nama }, APP),
       subjek: `[ONE-SAP] Rekap mingguan ${d.dep}: ${d.list.length} laporan belum selesai${o ? ` (${o} terlambat)` : ''}`,
       teks: `Halo ${k.nama}, laporan Hazard & Inspeksi di departemen ${d.dep} (${d.pt}) yang masih Open/Progress: ${d.list.length} laporan, ${o} terlambat.\n\n`
         + `Per PIC:\n${perPic(d.list)}\n\nPaling lama terlambat:\n${daftar(d.list, 15)}\n\nMohon bantu dorong PIC di departemenmu untuk menyelesaikannya.` });
@@ -3339,13 +3342,14 @@ async function cronRekapMingguan({ dry = false, batasMs = 240000 } = {}) {
   const subjekShe = `[ONE-SAP] Rekap mingguan: ${r.total} laporan Open/Progress (${r.telat} terlambat)`;
   const teksShe = `Rekap per departemen PIC (dikirim juga ke tiap PIC dan kepala departemennya):\n\n${ringkas}`;
   const sheHead = roster.find((x) => String(x.DEPARTEMEN || '').trim().toUpperCase() === 'SHE' && /SECTION HEAD/i.test(x.JABATAN || '') && String(x.ROLE || '').toUpperCase() !== 'DELETED');
-  if (sheHead?.NIK) kirim.push({ orang: { nik: String(sheHead.NIK), nama: sheHead.NAMA }, subjek: subjekShe, teks: teksShe, url: `${APP}/eskalasi.html` });
+  const htmlShe = htmlEmailShe(r.departemen, r.total, r.telat);
+  if (sheHead?.NIK) kirim.push({ orang: { nik: String(sheHead.NIK), nama: sheHead.NAMA }, subjek: subjekShe, teks: teksShe, url: `${APP}/eskalasi.html`, html: htmlShe });
 
   const hasil = { pic: r.pic.length, kepala: kirim.length - r.pic.length - (sheHead?.NIK ? 1 : 0), email: 0, terpotong: false };
-  await _sendMail(PIC_DISPUTE_EMAIL, subjekShe, teksShe, `${APP}/eskalasi.html`).catch(() => {});
+  await _sendMail(PIC_DISPUTE_EMAIL, subjekShe, teksShe, `${APP}/eskalasi.html`, htmlShe).catch(() => {});
   for (let i = 0; i < kirim.length; i += 4) { // 4 sekaligus: Gmail SMTP
     if (Date.now() - mulai > batasMs) { hasil.terpotong = true; break; }
-    const rs = await Promise.all(kirim.slice(i, i + 4).map((k) => _notifyPerson(sheets, k.orang, k.subjek, k.teks, k.url).catch(() => ({}))));
+    const rs = await Promise.all(kirim.slice(i, i + 4).map((k) => _notifyPerson(sheets, k.orang, k.subjek, k.teks, k.url, { html: k.html }).catch(() => ({}))));
     hasil.email += rs.filter((x) => x.email).length;
   }
   console.log('[rekap-mingguan]', JSON.stringify(hasil));
