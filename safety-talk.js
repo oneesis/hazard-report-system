@@ -77,8 +77,16 @@ function _populateTargetCoDropdown() {
   const sel = document.getElementById('stTargetCo');
   if (!sel) return;
   const cos = [...new Set(_stKaryawan.map(k => k['PERUSAHAAN']).filter(Boolean))].sort();
-  sel.innerHTML = '<option value="">Semua Perusahaan</option>' +
-    cos.map(c => `<option value="${c}">${c}</option>`).join('');
+  sel.innerHTML = cos.map(c => `<label style="display:flex;gap:8px;align-items:center;font-size:.85rem;cursor:pointer;min-height:28px">
+      <input type="checkbox" value="${escapeHTML(c)}" style="width:18px;height:18px"> ${escapeHTML(c)}</label>`).join('');
+}
+// Target perusahaan disimpan "PT A, PT B" (kosong = semua), lihat stTargetCocok di reports-utils.js
+function _setTargetCo(val) {
+  const pilih = String(val || '').split(',').map(x => x.trim().toUpperCase()).filter(Boolean);
+  document.querySelectorAll('#stTargetCo input[type=checkbox]').forEach(cb => { cb.checked = pilih.includes(cb.value.toUpperCase()); });
+}
+function _getTargetCo() {
+  return [...document.querySelectorAll('#stTargetCo input[type=checkbox]:checked')].map(cb => cb.value).join(', ');
 }
 
 // ── Render ────────────────────────────────────────────────────────
@@ -167,7 +175,7 @@ function openCreateModal() {
     document.getElementById('stTempat').value = localStorage.getItem('st_last_tempat') || '';
   } catch {}
   if (_stPemateriChoices) _stPemateriChoices.setChoiceByValue('');
-  document.getElementById('stTargetCo').value = '';
+  _setTargetCo('');
   document.getElementById('createErr').style.display = 'none';
   document.getElementById('createModal').classList.add('open');
   isiUsulanTopik();
@@ -187,7 +195,7 @@ function editJadwal(id) {
   document.getElementById('stWaktu').value = s['WAKTU'] || '';
   document.getElementById('stTempat').value = s['TEMPAT'] || '';
   if (_stPemateriChoices) _stPemateriChoices.setChoiceByValue(s['NAMA_PEMATERI'] || '');
-  document.getElementById('stTargetCo').value = s['PERUSAHAAN_TARGET'] || '';
+  _setTargetCo(s['PERUSAHAAN_TARGET']);
   document.getElementById('createErr').style.display = 'none';
   document.getElementById('createModal').classList.add('open');
 }
@@ -219,7 +227,7 @@ async function submitCreate() {
     nama_pemateri:    pemateri || '',
     nik_pemateri:     karFound?.['NIK']     || '',
     jabatan_pemateri: karFound?.['JABATAN'] || '',
-    perusahaan_target: document.getElementById('stTargetCo').value,
+    perusahaan_target: _getTargetCo(),
     site:   document.getElementById('stSite').value.trim(),
     materi_tambahan: document.getElementById('stMateriTambahan').value.split('\n').map((x) => x.trim()).filter(Boolean).join('\n'),
     tempat: document.getElementById('stTempat').value.trim(),
@@ -319,7 +327,8 @@ Dengan hormat,
 Kami mengundang Bapak/Ibu untuk hadir dalam kegiatan Safety Talk yang akan dilaksanakan pada:
 
 Hari/Tanggal : ${tgl}
-Waktu        : 07.00 WITA - Selesai
+Waktu        : ${s['WAKTU'] || '07.00 WITA - Selesai'}
+Lokasi       : ${[s['TEMPAT'], s['SITE']].filter(Boolean).join(', ') || '-'}
 Pemateri     : ${pemateri}
 ${deptPemateri ? `Departemen   : ${deptPemateri}\n` : ''}Topik        : ${topik}${deskripsi}
 

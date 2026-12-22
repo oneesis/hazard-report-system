@@ -93,10 +93,7 @@ async function initAbsensi() {
     };
     const allKar = Array.isArray(karRes) ? karRes : (karRes.data || []);
     const targetCo = String(_abSchedule['PERUSAHAAN_TARGET'] || '').trim();
-    _abKaryawan = (targetCo
-      ? allKar.filter(k => String(k['PERUSAHAAN'] || '').trim() === targetCo)
-      : allKar
-    ).filter(k => String(k['ROLE'] || '').toUpperCase().replace(/\s+/g,'_') !== 'DELETED')
+    _abKaryawan = allKar.filter(k => stTargetCocok(targetCo, k['PERUSAHAAN'])).filter(k => String(k['ROLE'] || '').toUpperCase().replace(/\s+/g,'_') !== 'DELETED')
      .filter(k => !isMagang(k))
      .sort((a, b) => String(a['NAMA'] || '').localeCompare(String(b['NAMA'] || '')));
 
@@ -464,6 +461,8 @@ function salinRekapWA() {
     ? new Date(_abSchedule['TANGGAL']).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
     : '-';
   const co = _abSchedule?.['PERUSAHAAN_TARGET'] || 'Semua Perusahaan';
+  const lokasi = [_abSchedule?.['TEMPAT'], _abSchedule?.['SITE']].filter(Boolean).join(', ');
+  const waktu = _abSchedule?.['WAKTU'] ? ` · ${_abSchedule['WAKTU']}` : '';
 
   // Baris per status yang jumlahnya > 0 (label ikut yang tampil, mis. Off)
   const baris = STATUS_OPTIONS
@@ -474,8 +473,8 @@ function salinRekapWA() {
   const teks =
 `📋 *Rekap Kehadiran Safety Talk*
 ${_abSchedule?.['JUDUL_MATERI'] || '-'}
-🗓️ ${tgl}
-🏢 ${co}
+🗓️ ${tgl}${waktu}
+${lokasi ? `📍 ${lokasi}\n` : ''}🏢 ${co}
 
 Total karyawan: ${_abKaryawan.length} orang
 Sudah diabsen: ${diabsen} orang

@@ -2370,6 +2370,14 @@ async function _ensureSafetyTalkSheets(sheets) {
   } catch (err) { console.error('_ensureSafetyTalkSheets error:', err?.message); }
 }
 
+// Target perusahaan jadwal ST: kosong = semua; beberapa dipisah koma (2026-12-22, = reports-utils.js).
+const stTargetCocok = (target, perusahaan) => {
+  const t = String(target || '').trim();
+  if (!t) return true;
+  const co = String(perusahaan || '').trim().toUpperCase();
+  return t.split(',').some(x => x.trim().toUpperCase() === co);
+};
+
 // Baris Postgres → bentuk UPPERCASE yang dibaca client (safety-talk*.js, capaian).
 const _stSchedOut = r => ({
   ID: r.id, TIMESTAMP: r.timestamp, TANGGAL: r.tanggal, BULAN: r.bulan,
@@ -3932,7 +3940,7 @@ module.exports = async (req, res) => {
           try { stRows = (await getSql()`SELECT * FROM safety_talk_schedule`).map(_stSchedOut); } catch {}
           if (!isSuperAdmin(auth.role)) {
             const co = String(auth.perusahaan || '').trim();
-            stRows = stRows.filter(r => !r['PERUSAHAAN_TARGET'] || r['PERUSAHAAN_TARGET'] === co);
+            stRows = stRows.filter(r => stTargetCocok(r['PERUSAHAAN_TARGET'], co));
           }
           result = { status: 'success', data: stRows };
           break;
@@ -3983,7 +3991,7 @@ module.exports = async (req, res) => {
           const sql = getSql();
           const sch = (await sql`SELECT * FROM safety_talk_schedule WHERE id = ${sid}`)[0];
           if (!sch) throw Object.assign(new Error('Jadwal tidak ditemukan.'), { httpStatus: 404 });
-          if (!isSuperAdmin(auth.role) && sch.perusahaan_target && sch.perusahaan_target !== String(auth.perusahaan || '').trim())
+          if (!isSuperAdmin(auth.role) && !stTargetCocok(sch.perusahaan_target, auth.perusahaan))
             throw Object.assign(new Error('Akses ditolak.'), { httpStatus: 403 });
           const peserta = await sql`
             SELECT nik, nama, jabatan, perusahaan FROM safety_talk_absensi

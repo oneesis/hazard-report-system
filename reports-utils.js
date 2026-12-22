@@ -301,13 +301,21 @@ function formatNotificationDate(value) {
 // baseObj = OBJ ST roster; 0 = tidak wajib ST (mis. magang) → tetap 0.
 // counts = hasil /api?action=getStScheduleCounts.
 const ST_OBJ_SCHEDULE_FROM = '2026-10';
+// Target perusahaan jadwal ST: kosong = semua; bisa beberapa, dipisah koma (2026-12-22,
+// format sama dgn SIMANTRA cocokPerusahaan).
+function stTargetCocok(target, perusahaan) {
+  const t = String(target || '').trim();
+  if (!t) return true;
+  const co = String(perusahaan || '').trim().toUpperCase();
+  return t.split(',').some(x => x.trim().toUpperCase() === co);
+}
 function stObjForMonth(baseObj, bulan, perusahaan, counts) {
   if (!(baseObj > 0)) return 0;
   if (bulan >= ST_OBJ_SCHEDULE_FROM) {
     const co = String(perusahaan || '').trim().toUpperCase();
     return (counts || [])
       .filter(c => String(c.bulan || '').slice(0, 7) === bulan &&
-        (!String(c.perusahaan_target || '').trim() || String(c.perusahaan_target).trim().toUpperCase() === co))
+        stTargetCocok(c.perusahaan_target, co))
       .reduce((s, c) => s + (Number(c.n) || 0), 0);
   }
   if (bulan === '2026-09') return 3;
