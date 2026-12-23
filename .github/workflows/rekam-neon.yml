@@ -1,0 +1,13 @@
+name: Rekam query Neon (24 jam)
+
+# Dijalankan manual dari tab Actions. Merekam 24 jam dalam 4 tahap berurutan (batas GitHub 6 jam/job),
+# untuk mencari sumber transfer data Neon inti-ebl. Hanya membaca; DB dijaga hidup selama rekaman.
+# Butuh secret NEON_INTI_URL (connection string inti-ebl, role neondb_owner).
+on:
+  workflow_dispatch:
+
+jobs:
+  tahap1: { uses: ./.github/workflows/rekam-neon-tahap.yml, with: { tahap: 1 }, secrets: inherit }
+  tahap2: { needs: tahap1, if: always(), uses: ./.github/workflows/rekam-neon-tahap.yml, with: { tahap: 2 }, secrets: inherit }
+  tahap3: { needs: tahap2, if: always(), uses: ./.github/workflows/rekam-neon-tahap.yml, with: { tahap: 3 }, secrets: inherit }
+  tahap4: { needs: tahap3, if: always(), uses: ./.github/workflows/rekam-neon-tahap.yml, with: { tahap: 4 }, secrets: inherit }

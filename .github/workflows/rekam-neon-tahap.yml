@@ -1,0 +1,22 @@
+name: Rekam query Neon (satu tahap)
+on:
+  workflow_call:
+    inputs:
+      tahap: { type: number, required: true }
+
+jobs:
+  rekam:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: tools }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: mkdir -p /tmp/n && npm install --prefix /tmp/n --no-save --no-package-lock @neondatabase/serverless@0.10
+      - name: Rekam 6 jam
+        env: { NEON_INTI_URL: '${{ secrets.NEON_INTI_URL }}', NODE_PATH: /tmp/n/node_modules }
+        run: node tools/rekam-neon.js 345
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'rekam-tahap-${{ inputs.tahap }}', path: rekam-laporan.txt, if-no-files-found: warn }
