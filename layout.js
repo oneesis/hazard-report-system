@@ -324,14 +324,21 @@
     if (typeof initPushNotifications === 'function') initPushNotifications();
     if (typeof refreshNotifications === 'function') {
       refreshNotifications().catch(() => {});
-      // auto-refresh tiap 5 menit, hanya saat tab aktif
-      setInterval(() => {
-        if (document.visibilityState !== 'visible') return;
+      // Auto-refresh tiap 15 menit saat tab aktif + sekali saat tab dibuka lagi bila sudah ≥15 menit.
+      // Dulu tiap 5 menit = sama dgn batas tidur database Neon → satu tab yang dibiarkan terbuka
+      // menjaga DB menyala seharian (biaya komputasi, 2026-12-23).
+      const JEDA = 15 * 60 * 1000;
+      let terakhir = Date.now();
+      const segarkan = () => {
+        if (document.visibilityState !== 'visible' || Date.now() - terakhir < JEDA) return;
+        terakhir = Date.now();
         if (typeof invalidateReportsCache === 'function') invalidateReportsCache();
         refreshNotifications().then(reports => {
           document.dispatchEvent(new CustomEvent('reportsRefreshed', { detail: reports }));
         }).catch(() => {});
-      }, 5 * 60 * 1000);
+      };
+      setInterval(segarkan, 60 * 1000); // hanya cek jam lokal; ke server bila sudah ≥15 menit
+      document.addEventListener('visibilitychange', segarkan);
     }
   });
 })();
