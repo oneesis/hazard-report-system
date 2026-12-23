@@ -93,7 +93,7 @@ async function ddRincian(dim, nama) {
     // Mayor yang masih terbuka (penyebab status kuning/merah) di atas, potensi fatal paling atas; sisanya terbaru dulu.
     const prio = (x) => (x.keparahan >= 4 && x.status.toUpperCase() !== 'CLOSED' ? x.keparahan : 0);
     const t = [...j.temuan].sort((a, b) => prio(b) - prio(a) || b.tanggal.localeCompare(a.tanggal));
-    const link = (x) => (x.sumber === 'SBO' ? esc(x.id) : `<a href="laporan-detail.html?id=${encodeURIComponent(x.id)}" target="_blank">${esc(x.id)}</a>`);
+    const link = (x) => (['SBO', 'Patrol'].includes(x.sumber) ? esc(x.id) : `<a href="laporan-detail.html?id=${encodeURIComponent(x.id)}" target="_blank">${esc(x.id)}</a>`);
     const lencana = (x) => [x.keparahan >= 5 ? '<em class="b-mayor">Mayor · potensi fatal</em>' : x.keparahan >= 4 ? '<em class="b-mayor">Mayor</em>' : '<em>Minor</em>', x.tipe === 'Tindakan' ? '<em class="b-tind">Tindakan</em>' : '',
       x.kritis ? '<em class="b-kritis">Kritis</em>' : '', x.berulang ? '<em class="b-ulang">Berulang</em>' : '', x.mingguIni ? '<em class="b-baru">Minggu ini</em>' : ''].join('');
     const keadaan = (x) => (x.status.toUpperCase() === 'CLOSED' ? '<span class="s-tutup">Ditutup</span>'
@@ -140,7 +140,7 @@ function spark(seri, warna = '#1e3a8a', w = 110, h = 28) {
 function render(d) {
   const lok = d.lokasi, n = (s) => lok.filter((x) => x.status === s).length;
   const perhatian = lok.filter((x) => x.status !== 'hijau');
-  const link = (m) => (m.sumber === 'SBO' ? esc(m.id) : `<a href="laporan-detail.html?id=${encodeURIComponent(m.id)}" target="_blank">${esc(m.id)}</a>`);
+  const link = (m) => (['SBO', 'Patrol'].includes(m.sumber) ? esc(m.id) : `<a href="laporan-detail.html?id=${encodeURIComponent(m.id)}" target="_blank">${esc(m.id)}</a>`);
   const tabel = (rows, dim) => `<div class="dd-tabel" data-dim="${dim}"${dim === 'lokasi' ? '' : ' hidden'}>
     ${rows.length ? rows.map((x) => `<div class="dd-baris dd-klik" role="button" tabindex="0" data-dim="${dim}" data-nama="${esc(x.nama)}" title="Lihat rincian temuan">
       <span class="dd-dot" style="background:${WARNA[x.status]}" title="${LABEL[x.status]}"></span>
@@ -210,7 +210,7 @@ function render(d) {
       <div class="r-kuning"><b>${n('kuning')}</b><span>Area kuning</span></div>
       <div><b>${d.mayorTerbuka.length}</b><span>Temuan Mayor terbuka</span></div>
       <div><b>${d.berulang.length}</b><span>Temuan berulang (30 hari)</span></div>
-      <div><b>${d.jumlah.temuan}</b><span>Temuan (${d.jumlah.hazard} HR · ${d.jumlah.inspeksi} INS · ${d.jumlah.sbo} SBO)</span></div>
+      <div><b>${d.jumlah.temuan}</b><span>Temuan (${d.jumlah.hazard} HR · ${d.jumlah.inspeksi} INS · ${d.jumlah.sbo} SBO · ${d.jumlah.patrol || 0} Patrol)</span></div>
       <div><b>${d.jumlah.insiden}</b><span>Insiden tercatat</span></div>
     </div>
 

@@ -421,6 +421,47 @@ async function ensureInsidenTable(sql) {
     data JSONB NOT NULL DEFAULT '{}', sumber TEXT, updated_at TIMESTAMPTZ DEFAULT now())`;
   _insidenOk = true;
 }
+
+/** Upsert rekaman insiden (flat: kolom tabel + sisanya masuk `data`) per id. Dipakai impor Excel & sinkron IdenTic. */
+async function simpanInsiden(sql, recs, sumber) {
+  await sql`INSERT INTO insiden (id, tanggal, jam, shift, perusahaan, departemen, lokasi, sub_lokasi, klasifikasi,
+      kode_penyebab, keparahan_aktual, potensi_keparahan, data, sumber, updated_at)
+    SELECT x.id, x.tanggal::date, x.jam, x.shift, x.perusahaan, x.departemen, x.lokasi, x.sub_lokasi, x.klasifikasi,
+      x.kode_penyebab, x.keparahan_aktual, x.potensi_keparahan, x.r - ARRAY['id','tanggal','jam','shift','perusahaan',
+      'departemen','lokasi','sub_lokasi','klasifikasi','kode_penyebab','keparahan_aktual','potensi_keparahan'], ${sumber}, now()
+    FROM (SELECT e AS r, e->>'id' AS id, e->>'tanggal' AS tanggal, e->>'jam' AS jam, e->>'shift' AS shift,
+        e->>'perusahaan' AS perusahaan, e->>'departemen' AS departemen, e->>'lokasi' AS lokasi, e->>'sub_lokasi' AS sub_lokasi,
+        e->>'klasifikasi' AS klasifikasi, e->>'kode_penyebab' AS kode_penyebab, (e->>'keparahan_aktual')::int AS keparahan_aktual,
+        (e->>'potensi_keparahan')::int AS potensi_keparahan
+      FROM jsonb_array_elements(${JSON.stringify(recs)}::jsonb) e) x
+    ON CONFLICT (id) DO UPDATE SET tanggal = EXCLUDED.tanggal, jam = EXCLUDED.jam, shift = EXCLUDED.shift,
+      perusahaan = EXCLUDED.perusahaan, departemen = EXCLUDED.departemen, lokasi = EXCLUDED.lokasi, sub_lokasi = EXCLUDED.sub_lokasi,
+      klasifikasi = EXCLUDED.klasifikasi, kode_penyebab = EXCLUDED.kode_penyebab, keparahan_aktual = EXCLUDED.keparahan_aktual,
+      potensi_keparahan = EXCLUDED.potensi_keparahan, data = EXCLUDED.data, sumber = EXCLUDED.sumber, updated_at = now()`;
+}
+
+// Laporan Kecelakaan IdenTic → insiden (2026-12-23), menggantikan unggah Excel manual untuk insiden baru.
+// Butuh env IDENTIC_SPREADSHEET_ID + sheet IdenTic dibagikan (Viewer) ke service account ONE-SAP.
+// ponytail: tarik harian lewat cron-deadline (insiden ±3/bulan); pindah ke dorongan dari IdenTic bila perlu seketika.
+const SUMBER_IDENTIC = 'IdenTic · sinkron otomatis';
+async function sinkronInsidenIdentic(sql, sheets, { dry = false } = {}) {
+  const sheetId = process.env.IDENTIC_SPREADSHEET_ID;
+  if (!sheetId) return { lewati: 'IDENTIC_SPREADSHEET_ID belum diisi' };
+  await ensureInsidenTable(sql);
+  const baris = await getSheetDataFrom(sheets, sheetId, 'LaporanKecelakaan');
+  // Register Excel lama mencakup s.d. tanggal terakhirnya → IdenTic hanya mengisi SESUDAHNYA, supaya
+  // insiden yang sama tidak terhitung dua kali dengan nomor register berbeda.
+  const [{ batas }] = await sql`SELECT to_char(max(tanggal), 'YYYY-MM-DD') AS batas FROM insiden WHERE coalesce(sumber, '') <> ${SUMBER_IDENTIC}`;
+  const recs = baris.map(LibInsiden.dariIdentic).filter((r) => r && (!batas || r.tanggal > batas));
+  const unik = [...new Map(recs.map((r) => [r.id, r])).values()];
+  if (dry) return { dibaca: baris.length, akanDisimpan: unik.length, batas };
+  if (unik.length) await simpanInsiden(sql, unik, SUMBER_IDENTIC);
+  // Dihapus/ditolak di IdenTic → hapus juga di sini. Sheet kosong (salah tab/akses) → jangan hapus apa pun.
+  const hapus = baris.length
+    ? await sql`DELETE FROM insiden WHERE sumber = ${SUMBER_IDENTIC} AND NOT (id = ANY(${unik.map((r) => r.id)}::text[])) RETURNING id`
+    : [];
+  return { dibaca: baris.length, disimpan: unik.length, dihapus: hapus.length, batas };
+}
 let _sboKodeOk = false;
 async function ensureSboKodeKolom(sql) {
   if (_sboKodeOk) return;
@@ -517,6 +558,23 @@ const LOKASI_KATA = [[/handak/, 'Gudang Handak'], [/disposal/, 'Disposal'], [/kh
   [/nursery/, 'Nursery'], [/fasum/, 'Fasum Project'], [/jalan kab|jln kab/, 'Jalan Kabupaten'], [/hauling/, 'Hauling Road'], [/mess|mes\b/, 'Mess/ Camp'],
   [/kantor|office/, 'Office'], [/workshop|ws\b|iglo/, 'Workshop'], [/sump/, 'Sump'], [/rehab|das\b/, 'Area Rehab DAS'], [/tambang|pit|blok|front/, 'Front Loading']];
 const tebakLokasi = (s) => (LOKASI_KATA.find(([re]) => re.test(String(s || '').toLowerCase())) || [, 'Lain-lain'])[1];
+// Safety Patrol (skema patrol, 2026-12-23): area patrol → master lokasi, butir checklist → kode master_temuan.
+// Temuan tanpa butir checklist (teks bebas) tidak punya kode → tidak ikut dihitung.
+// ponytail: peta id butir di kode; butir baru di Safety Patrol tak terhitung sampai ditambahkan di sini
+// — pindah ke kolom patrol.checklist_item.kode_temuan bila butir sering berubah.
+const LOKASI_PATROL = { 'Tambang': 'Front Loading', 'Jalan Angkut': 'Mine Road', 'Conveyor Belt': 'CCP', 'Kantor & Gudang': 'Office',
+  'Workshop': 'Workshop', 'Settling Pond': 'Settling Pond', 'Tangki BBM': 'Maintank', 'Mess & Dapur': 'Mess/ Camp' };
+const KODE_PATROL = {
+  1: 'JL-15', 2: 'JL-09', 3: 'JL-01', 4: 'RB-03', 5: 'LK-01', 6: 'JL-07', 7: 'JL-17', 8: 'LL-01', 9: 'KM-01', 10: 'KD-05', // Jalan Angkut
+  11: 'GT-07', 12: 'AR-04', 13: 'TD-08', 14: 'AR-01', 15: 'AR-02', 16: 'LS-01', 17: 'SL-01', 18: 'SL-03', 19: 'SL-04', 20: 'AR-04', // Settling Pond
+  21: 'LO-01', 22: 'AA-01', 23: 'AL-05', 24: 'KB-04', 25: 'AL-06', 26: 'AL-02', 27: 'KD-10', 28: 'HK-04', 29: 'LS-02', 30: 'LB-03', // Workshop
+  31: 'GT-05', 32: 'GT-01', 33: 'SP-01', 34: 'OB-01', 35: 'DS-01', 36: 'HD-01', 37: 'PN-03', 38: 'BG-06', 39: 'KD-06', 40: 'AP-01', // Tambang
+  41: 'HK-03', 42: 'AL-06', 43: 'TD-02', 44: 'TD-07', 45: 'LB-03', 46: 'LS-01', 47: 'KM-02', 48: 'HK-02', 49: 'PN-02', 50: 'TD-06', // Kantor & Gudang
+  51: 'AL-05', 52: 'AL-05', 53: 'LO-01', 54: 'AL-05', 55: 'HK-02', 56: 'KT-03', 57: 'AL-05', 58: 'AL-05', 59: 'SP-10', 60: 'TD-02', // Conveyor Belt
+  61: 'TD-02', 62: 'KB-05', 63: 'LS-02', 64: 'TD-07', 65: 'TD-09', 66: 'HK-06', 67: 'HK-06', 68: 'HK-06', 69: 'HK-01', 70: 'TD-06', // Mess & Dapur
+  71: 'BB-02', 72: 'BB-05', 73: 'LS-03', 74: 'TD-02', 75: 'RB-01', 76: 'TD-04', 77: 'KB-01', 78: 'LS-01', 79: 'AP-01', 80: 'LB-01', // Tangki BBM
+};
+const KEPARAHAN_PATROL = { H: 4, M: 3, L: 2 }; // risiko patrol → skala 1–5 master (H = Mayor)
 const BOBOT_AREA = { Operasional: 2, Kritis: 2, Lingkungan: 1.5, Kendaraan: 1.5 };
 let _ddCache = new Map();
 
@@ -532,7 +590,7 @@ async function dataDeteksiDini(auth) {
   await ensureInsidenTable(sql);
   const M = new Map(m.temuan.map((t) => [t.kode, t]));
   const area = new Map(m.lokasi.map((l) => [l.lokasi, l.jenis_area]));
-  const [hz, ins, sbo, insiden] = await Promise.all([
+  const [hz, ins, sbo, insiden, patrol] = await Promise.all([
     // Hanya field yang dibaca di bawah — dulu `data` utuh (±2,4 MB) tiap hitung ulang.
     sql`SELECT id, status_perbaikan, jsonb_strip_nulls(jsonb_build_object('tanggal_kejadian', data->'tanggal_kejadian',
           'perusahaan_pic', data->'perusahaan_pic', 'perusahaan', data->'perusahaan', 'departemen_pic', data->'departemen_pic',
@@ -548,6 +606,11 @@ async function dataDeteksiDini(auth) {
     sql`SELECT id, tgl_observasi, lokasi, perusahaan_pic, departemen_pic, perusahaan_observer, departemen_observer, nik_observer,
         status_perbaikan, batas_waktu, tanggal_closing, kode_temuan FROM sbo_report WHERE coalesce(kode_temuan, '') <> ''`.catch(() => []),
     sql`SELECT id, to_char(tanggal, 'YYYY-MM-DD') AS tanggal, perusahaan, lokasi, klasifikasi, kode_penyebab, data->>'kode_tambahan' AS kode2 FROM insiden`,
+    sql`SELECT t.id, t.item_id, t.risiko, t.status, to_char(t.batas_waktu, 'YYYY-MM-DD') AS batas_waktu,
+          to_char(t.closed_at AT TIME ZONE 'Asia/Makassar', 'YYYY-MM-DD') AS closed_at, to_char(p.tanggal, 'YYYY-MM-DD') AS tanggal,
+          p.nik, p.perusahaan, a.nama AS area
+        FROM patrol.temuan t JOIN patrol.patrol p ON p.id = t.patrol_id JOIN patrol.area a ON a.id = p.area_id
+        WHERE t.item_id IS NOT NULL`.catch(() => []),
   ]);
   const up = (s) => String(s || '').trim().toUpperCase();
   const dept = (p, d) => `${String(p || '').trim() || '-'} — ${String(d || '').trim().toUpperCase() || '-'}`;
@@ -576,6 +639,12 @@ async function dataDeteksiDini(auth) {
       lokasi: tebakLokasi(r.lokasi), sub: '', pelapor: r.nik_observer, status: r.status_perbaikan, batasWaktu: r.batas_waktu,
       tanggalClosing: r.tanggal_closing, pelaporDept: dept(r.perusahaan_observer, r.departemen_observer) }, k));
   }
+  for (const r of patrol) {
+    // departemen kosong: patrol tidak mencatat departemen → tidak masuk indeks departemen (kunci kosong dilewati).
+    temuan.push(item({ sumber: 'Patrol', id: String(r.id), tanggal: r.tanggal, perusahaan: r.perusahaan, departemen: '',
+      lokasi: LOKASI_PATROL[r.area] || 'Lain-lain', sub: r.area, pelapor: r.nik, status: r.status, batasWaktu: r.batas_waktu,
+      tanggalClosing: r.closed_at, keparahan: KEPARAHAN_PATROL[r.risiko], pelaporDept: '' }, KODE_PATROL[r.item_id]));
+  }
   temuan = temuan.filter(Boolean);
   let ins2 = insiden;
   if (!superAdmin) { temuan = temuan.filter((t) => up(t.perusahaan) === co); ins2 = insiden.filter((i) => up(i.perusahaan) === co); }
@@ -599,7 +668,7 @@ async function dataDeteksiDini(auth) {
   const hasil = {
     status: 'success', dihitung: new Date(now).toISOString(), lingkup: superAdmin ? 'Semua perusahaan' : auth.perusahaan, minggu,
     jumlah: { temuan: siap.length, hazard: siap.filter((t) => t.sumber === 'Hazard').length, inspeksi: siap.filter((t) => t.sumber === 'Inspeksi').length,
-      sbo: siap.filter((t) => t.sumber === 'SBO').length, insiden: ins2.length },
+      sbo: siap.filter((t) => t.sumber === 'SBO').length, patrol: siap.filter((t) => t.sumber === 'Patrol').length, insiden: ins2.length },
     lokasi,
     departemen: Indeks.hitungIndeks(siap, opsi((t) => t.departemen)),
     perusahaan: superAdmin ? Indeks.hitungIndeks(siap, opsi((t) => t.perusahaan && up(t.perusahaan))) : [],
@@ -642,6 +711,7 @@ async function dataDeteksiDini(auth) {
     // Capaian berbobot area (terpisah dari capaian SAP resmi): laporan 30 hari per departemen pelapor.
     const cap = new Map();
     for (const t of t30) {
+      if (t.sumber === 'Patrol') continue; // capaian pelaporan SAP per departemen; patrol tanpa departemen
       const k = t.pelaporDept || '-';
       if (!cap.has(k)) cap.set(k, { departemen: k, laporan: new Set(), skor: 0, operasional: 0 });
       const x = cap.get(k);
@@ -733,6 +803,7 @@ async function cronDeteksiDini({ dry = false } = {}) {
   const { sheets } = getClients();
   const hasil = { cuaca: 0, peringatan: [], hujan: null };
   try { hasil.cuaca = await perbaruiCuaca(sql); } catch (e) { hasil.cuacaGalat = e.message; }
+  try { hasil.identic = await sinkronInsidenIdentic(sql, sheets, { dry }); } catch (e) { hasil.identicGalat = e.message; }
   _ddCache.clear();
   const d = await dataDeteksiDini({ role: 'SUPER_ADMIN', perusahaan: '' });
   const roster = await _karyawanRows(sheets);
@@ -4606,21 +4677,7 @@ module.exports = async (req, res) => {
           if (ok.length) {
             const ada = new Set((await sql`SELECT id FROM insiden WHERE id = ANY(${ok.map((r) => r.id)}::text[])`).map((r) => r.id));
             baru = ok.filter((r) => !ada.has(r.id)).length;
-            const sumber = `${String(d.nama_file || 'Excel').slice(0, 80)} · ${authUser.nama || authUser.nik} · ${new Date().toISOString()}`;
-            await sql`INSERT INTO insiden (id, tanggal, jam, shift, perusahaan, departemen, lokasi, sub_lokasi, klasifikasi,
-                kode_penyebab, keparahan_aktual, potensi_keparahan, data, sumber, updated_at)
-              SELECT x.id, x.tanggal::date, x.jam, x.shift, x.perusahaan, x.departemen, x.lokasi, x.sub_lokasi, x.klasifikasi,
-                x.kode_penyebab, x.keparahan_aktual, x.potensi_keparahan, x.r - ARRAY['id','tanggal','jam','shift','perusahaan',
-                'departemen','lokasi','sub_lokasi','klasifikasi','kode_penyebab','keparahan_aktual','potensi_keparahan'], ${sumber}, now()
-              FROM (SELECT e AS r, e->>'id' AS id, e->>'tanggal' AS tanggal, e->>'jam' AS jam, e->>'shift' AS shift,
-                  e->>'perusahaan' AS perusahaan, e->>'departemen' AS departemen, e->>'lokasi' AS lokasi, e->>'sub_lokasi' AS sub_lokasi,
-                  e->>'klasifikasi' AS klasifikasi, e->>'kode_penyebab' AS kode_penyebab, (e->>'keparahan_aktual')::int AS keparahan_aktual,
-                  (e->>'potensi_keparahan')::int AS potensi_keparahan
-                FROM jsonb_array_elements(${JSON.stringify(ok)}::jsonb) e) x
-              ON CONFLICT (id) DO UPDATE SET tanggal = EXCLUDED.tanggal, jam = EXCLUDED.jam, shift = EXCLUDED.shift,
-                perusahaan = EXCLUDED.perusahaan, departemen = EXCLUDED.departemen, lokasi = EXCLUDED.lokasi, sub_lokasi = EXCLUDED.sub_lokasi,
-                klasifikasi = EXCLUDED.klasifikasi, kode_penyebab = EXCLUDED.kode_penyebab, keparahan_aktual = EXCLUDED.keparahan_aktual,
-                potensi_keparahan = EXCLUDED.potensi_keparahan, data = EXCLUDED.data, sumber = EXCLUDED.sumber, updated_at = now()`;
+            await simpanInsiden(sql, ok, `${String(d.nama_file || 'Excel').slice(0, 80)} · ${authUser.nama || authUser.nik} · ${new Date().toISOString()}`);
           }
           result = { status: 'success', message: `${ok.length} insiden tersimpan (${baru} baru, ${ok.length - baru} diperbarui), ${gagal.length} baris dilewati.`,
             baru, diperbarui: ok.length - baru, gagal, peringatan };
