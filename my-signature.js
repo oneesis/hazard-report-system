@@ -65,10 +65,11 @@ const MySignature = (() => {
   }
 
   // Dipanggil setelah laporan berhasil terkirim.
-  function remember(dataUrl) {
+  async function remember(dataUrl) {
     if (!drawnNew || !/^data:image\//.test(String(dataUrl || ''))) return;
-    saved = dataUrl;
     drawnNew = false;
+    if (typeof kecilkanTtd === 'function') dataUrl = await kecilkanTtd(dataUrl);
+    saved = dataUrl;
     fetch('/api', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'saveMySignature', data: { tanda_tangan: dataUrl } }),

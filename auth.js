@@ -603,6 +603,24 @@ window.DraftStatus = {
   },
 };
 
+// Tanda tangan diperkecil sebelum disimpan ke database (2026-12-24): PNG kanvas HP
+// (layar ×3) ±47 KB → ±5 KB. Lebar maks 400 px, rasio tetap (tata letak cetak tak berubah).
+function kecilkanTtd(dataUrl, maxW = 400) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, maxW / img.width);
+      if (k === 1) return resolve(dataUrl);
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      resolve(c.toDataURL('image/png'));
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
 // Baca File foto → dataURL JPEG terkompres (maks 1024px, q0.7).
 // Foto HP mentah (3–8MB) bikin body JSON kegedean → server balas
 // "Request Entity Too Large" (bukan JSON) → "Unexpected token 'R'".
@@ -785,7 +803,7 @@ function openMySignatureModal() {
       if (act === 'simpan') {
         if (!drew) return info('Tanda tangan masih kosong.', true);
         info('Menyimpan...');
-        try { await api('saveMySignature', { tanda_tangan: cv.toDataURL('image/png') }); await modal._load(); info('Tanda tangan tersimpan.'); }
+        try { await api('saveMySignature', { tanda_tangan: await kecilkanTtd(cv.toDataURL('image/png')) }); await modal._load(); info('Tanda tangan tersimpan.'); }
         catch (err) { info(err.message, true); }
       }
       if (act === 'hapus') {

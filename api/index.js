@@ -11,6 +11,7 @@ const { parseRosterCsv } = require('../lib/roster');
 const { rencanakanAlur } = require('../lib/alur-laporan');
 const { rencanakanRekap, htmlEmailPic, htmlEmailKepala, htmlEmailShe } = require('../lib/rekap-mingguan');
 const TeksLaporan = require('../lib/teks-laporan');
+const { rencanakanAlihPic } = require('../lib/alih-pic');
 
 // [PUSH-START] VAPID setup — lazy init agar tidak crash jika env belum diset
 let _vapidSet = false;
@@ -3186,12 +3187,13 @@ async function cronAlurLaporan({ dry = false, batasMs = 45000 } = {}) {
     ...hz.map((r) => ({ tabel: 'hazard_report', sheet: 'Hazard_Report', id: r.id, status: r.status_perbaikan, data: r.data || {} })),
     ...ins.map((r) => ({ tabel: 'inspection_report', sheet: r.jenis, id: r.id, status: r.status_perbaikan, data: r.data || {} })),
   ];
+  const alihPic = await _alihPicKeluar(sql, sheets, laporan, roster, dry).catch((e) => ({ error: e.message }));
   const sheetOf = new Map(laporan.map((l) => [l.id, l.sheet]));
   const aksi = rencanakanAlur(laporan, Date.now(), todayJakarta()); // tanggal lokal: cron kini 06:00 WITA (= kemarin dalam UTC)
   const hitung = aksi.reduce((a, x) => ((a[x.aksi] = (a[x.aksi] || 0) + 1), a), {});
-  if (dry) return { dry: true, ...hitung };
+  if (dry) return { dry: true, alihPic, ...hitung };
 
-  const hasil = { setujuiRencana: 0, konfirmasiClosing: 0, ingatkanPic: 0, eskalasiSect: 0, eskalasiShe: 0, gagal: 0, terpotong: false };
+  const hasil = { alihPic, setujuiRencana: 0, konfirmasiClosing: 0, ingatkanPic: 0, eskalasiSect: 0, eskalasiShe: 0, gagal: 0, terpotong: false };
   const waktuHabis = () => Date.now() - mulai > batasMs;
 
   // A3 & A5 — lewat fungsi review yang sama dengan tombol pelapor
@@ -3265,6 +3267,46 @@ async function cronAlurLaporan({ dry = false, batasMs = 45000 } = {}) {
 
   console.log('[alur]', JSON.stringify(hasil));
   return hasil;
+}
+
+// PIC keluar (resign → baris roster dihapus SISTER MINER): laporan terbukanya dialihkan ke atasan
+// (lib/alih-pic.js). Aturan sama dengan penggantian PIC oleh admin: batas waktu baru = hari ini + durasi
+// awal, eskalasi diulang dari awal, asal-usul dicatat di pic_dialihkan. `laporan` diperbarui di memori
+// supaya alur hari ini memakai PIC baru.
+async function _alihPicKeluar(sql, sheets, laporan, roster, dry) {
+  // ponytail: pengaman sederhana terhadap roster gagal terbaca / bug massal; naikkan batas bila memang ada PHK besar.
+  if (roster.length < 100) return { dilewati: `roster hanya ${roster.length} baris` };
+  const { alih, tanpaAtasan } = rencanakanAlihPic(laporan.map((l) => ({ tabel: l.tabel, id: l.id, nik_pic: l.data.nik_pic,
+    nama_pic: l.data.nama_pic, dep: l.data.departemen_pic, pt: l.data.perusahaan_pic || l.data.perusahaan,
+    dispute: l.data.pic_dispute?.status })), roster);
+  const ringkas = { dialihkan: alih.length, tanpaAtasan: tanpaAtasan.map((l) => `${l.id} (${l.nama_pic || l.nik_pic})`) };
+  if (dry || !alih.length) return ringkas;
+  if (alih.length > 60) { console.error('[alih-pic] terlalu banyak, dilewati:', alih.length); return { dilewati: `${alih.length} laporan sekaligus (> 60)` }; }
+  const now = new Date().toISOString(), today = todayJakarta();
+  const byId = new Map(laporan.map((l) => [l.id, l]));
+  for (const a of alih) {
+    const patch = { nama_pic: a.ke.nama, nik_pic: a.ke.nik, perusahaan_pic: a.ke.perusahaan, departemen_pic: a.ke.departemen,
+      jabatan_pic: a.ke.jabatan, wa_pic_status: '' };
+    const [r] = await sql(`UPDATE ${a.tabel} SET data = (data - 'eskalasi_pic_at' - 'eskalasi_sect_at' - 'eskalasi_she_at') || $1::jsonb
+      || jsonb_build_object('batas_waktu', to_char($2::date + greatest(1, coalesce(CASE WHEN data->>'batas_waktu' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+           AND data->>'tanggal_kejadian' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN left(data->>'batas_waktu', 10)::date - left(data->>'tanggal_kejadian', 10)::date END, 7)), 'YYYY-MM-DD'),
+         'pic_dialihkan', jsonb_build_object('dari', data->>'nama_pic', 'dari_nik', data->>'nik_pic', 'ke', $3::text,
+           'alasan', 'PIC tidak ada lagi di roster (keluar) – dialihkan ke atasan', 'batas_lama', data->>'batas_waktu', 'at', $4::text))
+      WHERE id = $5 AND data->>'nik_pic' = $6 RETURNING data`, [JSON.stringify(patch), today, a.ke.nama, now, a.id, String(a.nik_pic)]);
+    if (r && byId.has(a.id)) byId.get(a.id).data = r.data;
+  }
+  const perAtasan = new Map();
+  for (const a of alih) { if (!perAtasan.has(a.ke.nik)) perAtasan.set(a.ke.nik, { ke: a.ke, list: [] }); perAtasan.get(a.ke.nik).list.push(a); }
+  for (const { ke, list } of perAtasan.values()) {
+    const baris = list.map((a) => `- ${a.id} (sebelumnya PIC: ${a.nama_pic || a.nik_pic})`).join('\n');
+    await _notifyPerson(sheets, { nik: ke.nik, nama: ke.nama }, `[ONE-SAP] ${list.length} laporan dialihkan kepadamu (PIC sudah keluar)`,
+      `Halo ${ke.nama}, PIC laporan berikut sudah tidak terdaftar lagi (keluar), jadi laporannya dialihkan kepadamu sebagai atasan:\n\n${baris}\n\n`
+      + `Batas waktu sudah diperbarui. Silakan kirim rencana tindakan, atau gunakan tombol "Bukan PIC saya" untuk meneruskan ke orang yang tepat.`,
+      'https://sap-ebl.vercel.app/tugas-saya.html').catch(() => {});
+  }
+  await sql`DELETE FROM cache_kv WHERE kunci = 'beranda'`.catch(() => {});
+  console.log('[alih-pic]', JSON.stringify(ringkas));
+  return ringkas;
 }
 
 // Dipakai api/cron-kuis-st.js (cron harian).
