@@ -111,7 +111,6 @@ function eskCard(r, type) {
   const id    = escapeHTML(getReportId(r) || '-');
   const desc  = escapeHTML((r.deskripsi_bahaya || r.temuan || '-').substring(0, 120));
   const pic   = escapeHTML(r.nama_pic || '-');
-  const picWa = (r.wa_pic || r.whatsapp_pic || '').replace(/\D/g, '');
   const pelapor = escapeHTML(r.nama || '-');
   const lokasi  = escapeHTML(getDashboardLocation(r));
   const status  = r.status_perbaikan || 'OPEN';
@@ -183,16 +182,3 @@ async function ingatkanPic(btn, reportId) {
   }
 }
 
-// (lama, tidak dipakai lagi) buka WhatsApp manual
-function sendWaReminder(waNumber, reportId, picName) {
-  const user = getCurrentUser();
-  const sender = user?.nama || 'Tim ONE-SAP';
-  const msg = encodeURIComponent(
-    `Halo ${picName},\n\nIni adalah pengingat dari sistem ONE-SAP.\n\n` +
-    `Laporan *${reportId}* yang Anda tangani memerlukan tindak lanjut segera.\n\n` +
-    `Mohon segera update status atau lakukan closing melalui sistem.\n\n` +
-    `— ${sender}`
-  );
-  const url = `https://wa.me/${waNumber}?text=${msg}`;
-  window.open(url, '_blank', 'noopener,noreferrer');
-}

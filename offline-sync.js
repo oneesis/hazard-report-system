@@ -107,7 +107,7 @@ const OneSapOfflineSync = {
       const response = await fetch(this.getApiUrl(), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, data }),
+        body: JSON.stringify({ action, data: { ...data, konfirmasi_dobel: true } }), // antrean tak bisa bertanya → tetap kirim, ditandai di server
       });
       const result = JSON.parse(await response.text());
       return result.status === 'success';

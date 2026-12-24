@@ -88,8 +88,7 @@ async function loadMasterKaryawan() {
           'PERUSAHAAN': user.perusahaan || '',
           'SUBCONT': user.subcont || '',
           'JABATAN': user.jabatan || '',
-          'DEPARTEMEN': user.departemen || '',
-          'NO WHATSAPP': user.no_whatsapp || ''
+          'DEPARTEMEN': user.departemen || ''
         }];
         console.log('✓ inspection-form: menggunakan fallback masterKaryawan dari profil user');
         window.masterKaryawan = masterKaryawan;
@@ -280,7 +279,6 @@ function populatePelaporOptions() {
   set("nik",        val(["NIK"], user.nik));
   set("jabatan",    val(["JABATAN"], user.jabatan));
   set("departemen", val(["DEPARTEMEN"], user.departemen));
-  set("no_whatsapp", val(["NO WHATSAPP"], user.no_whatsapp));
 
   const nm = val(["NAMA"], user.nama) || "-";
   const initial = document.getElementById("reporterInitial");
@@ -378,7 +376,6 @@ function renderAutofillProfileDebug({ user, employee }) {
   const subcont = employee?.["SUBCONT"] ?? userSubcont ?? "";
   const jabatan = employee?.["JABATAN"] ?? user?.jabatan ?? "";
   const departemen = employee?.["DEPARTEMEN"] ?? user?.departemen ?? "";
-  const wa = employee?.["NO WHATSAPP"] ?? user?.no_whatsapp ?? "";
 
   const escape = (value) => {
     return String(value ?? "").replace(/[&<>"']/g, (c) =>
@@ -403,7 +400,6 @@ function renderAutofillProfileDebug({ user, employee }) {
         <div><strong>Subcont</strong><div>${escape(subcont) || "-"}</div></div>
         <div><strong>Jabatan</strong><div>${escape(jabatan) || "-"}</div></div>
         <div><strong>Departemen</strong><div>${escape(departemen) || "-"}</div></div>
-        <div><strong>No WA</strong><div>${escape(wa) || "-"}</div></div>
       </div>
       <div class="autofill-profile-debug-status">
         Status masterKaryawan match: <strong>${employee ? "DITEMUKAN" : "TIDAK DITEMUKAN"}</strong>
@@ -562,7 +558,6 @@ function getFormData() {
     nik: getPelaporValue("nik", "manual_nik"),
     jabatan: getPelaporValue("jabatan", "manual_jabatan"),
     departemen: getPelaporValue("departemen", "manual_departemen"),
-    no_whatsapp: getPelaporValue("no_whatsapp", "manual_no_whatsapp"),
     tanggal_inspeksi: document.getElementById("tanggal_inspeksi")?.value || "",
     shift_inspeksi: document.getElementById("shift_inspeksi")?.value || "",
     lokasi_inspeksi: document.getElementById("lokasi_inspeksi")?.value || "",
@@ -576,7 +571,6 @@ function getFormData() {
     nama_pic: document.getElementById("nama_pic")?.value || "",
     jabatan_pic: document.getElementById("jabatan_pic")?.value || "",
     departemen_pic: document.getElementById("departemen_pic")?.value || "",
-    no_whatsapp_pic: document.getElementById("no_whatsapp_pic")?.value || "",
     nik_pic: (function() {
       const perusahaanPic = document.getElementById("perusahaan_pic")?.value || "";
       const subcontPic = document.getElementById("subcont2")?.value || "";

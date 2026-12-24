@@ -15,7 +15,6 @@ const UM_COLS = [
   { key: 'nik',   field: 'NIK',         label: 'NIK' },
   { key: 'jbt',   field: 'JABATAN',     label: 'Jabatan' },
   { key: 'dept',  field: 'DEPARTEMEN',  label: 'Departemen' },
-  { key: 'wa',    field: 'NO WHATSAPP', label: 'WhatsApp' },
   { key: 'email', field: 'EMAIL',       label: 'Email', noSort: true },
   { key: 'hr',    field: 'OBJ HR',      label: 'OBJ HR',  center: true },
   { key: 'ins',   field: 'OBJ INS',     label: 'OBJ INS', center: true },
@@ -41,7 +40,6 @@ function _umSortVal(u, col) {
     case 'nik':  return String(u['NIK'] || '').toLowerCase();
     case 'jbt':  return String(u['JABATAN'] || '').toLowerCase();
     case 'dept': return String(u['DEPARTEMEN'] || '').toLowerCase();
-    case 'wa':   return String(u['NO WHATSAPP'] || '').toLowerCase();
     case 'hr':   return Number(u['OBJ HR'] || 0);
     case 'ins':  return Number(u['OBJ INS'] || 0);
     case 'sbo':  return Number(u['OBJ SBO'] || 0);
@@ -150,7 +148,7 @@ function renderUMHead(canEdit) {
 function downloadUsersExcel() {
   const rows = (umFiltered && umFiltered.length) ? umFiltered : umUsers;
   if (!rows.length) { showToast('Tidak ada data untuk diunduh.', 'error'); return; }
-  const cols = ['PERUSAHAAN','SUBCONT','NAMA','NIK','JABATAN','DEPARTEMEN','NO WHATSAPP','EMAIL','OBJ HR','OBJ INS','OBJ SBO','OBJ PC','OBJ ST'];
+  const cols = ['PERUSAHAAN','SUBCONT','NAMA','NIK','JABATAN','DEPARTEMEN','EMAIL','OBJ HR','OBJ INS','OBJ SBO','OBJ PC','OBJ ST'];
   const valOf = (u, c) => c === 'OBJ ST' ? (u['OBJ_ST'] ?? u['OBJ ST'] ?? '') : u[c];
   const esc = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const csv = [cols.join(','), ...rows.map(u => cols.map(c => esc(valOf(u, c))).join(','))].join('\n');
@@ -202,7 +200,6 @@ function renderUMBody() {
       <td>${escapeHTML(u['NIK'] || '-')}</td>
       <td>${escapeHTML(u['JABATAN'] || '')}</td>
       <td>${escapeHTML(u['DEPARTEMEN'] || '')}</td>
-      <td>${escapeHTML(u['NO WHATSAPP'] || '')}</td>
       <td style="white-space:nowrap">${u['EMAIL'] ? escapeHTML(u['EMAIL']) + (u['EMAIL_VERIFIED_AT'] ? ' <i class=\"fa-solid fa-circle-check\" style=\"color:#16a34a\" title=\"Terverifikasi\"></i>' : '') : '<span style=\"color:#cbd5e1\">—</span>'}</td>
       <td class="um-center">${escapeHTML(String(u['OBJ HR'] || '0'))}</td>
       <td class="um-center">${escapeHTML(String(u['OBJ INS'] || '0'))}</td>
@@ -337,7 +334,6 @@ function openUMModal(user, action) {
 
         <p class="um-section-label">Akun &amp; Kontak</p>
         <div class="um-modal-grid">
-          ${umField('NO WHATSAPP','No WhatsApp',user['NO WHATSAPP']||'')}
           ${umField('EMAIL','Email',user['EMAIL']||'')}
           ${roleField}
           ${!isEdit ? umField('PASSWORD','Password (min. 6 karakter)','') : ''}
@@ -394,7 +390,7 @@ async function submitUMModal(action, originalNik) {
     PERUSAHAAN: get('PERUSAHAAN'), SUBCONT: get('SUBCONT'), NAMA: get('NAMA'),
     NIK: action === 'EDIT' ? originalNik : get('NIK'),
     JABATAN: get('JABATAN'), DEPARTEMEN: get('DEPARTEMEN'),
-    'NO WHATSAPP': get('NO_WHATSAPP'), EMAIL: get('EMAIL'), ROLE: get('ROLE'),
+    EMAIL: get('EMAIL'), ROLE: get('ROLE'),
     'OBJ HR': get('OBJ_HR'), 'OBJ INS': get('OBJ_INS'),
     'OBJ SBO': get('OBJ_SBO'), 'OBJ PC': get('OBJ_PC'), 'OBJ_ST': get('OBJ_ST')
   };
@@ -604,7 +600,7 @@ function renderMyHistory(list) {
 
 // ===== CSV IMPORT/EXPORT =====
 
-const CSV_COLUMNS = ['PERUSAHAAN','SUBCONT','NAMA','NIK','JABATAN','DEPARTEMEN','NO WHATSAPP','PASSWORD','OBJ HR','OBJ INS','OBJ SBO','OBJ PC','OBJ ST'];
+const CSV_COLUMNS = ['PERUSAHAAN','SUBCONT','NAMA','NIK','JABATAN','DEPARTEMEN','PASSWORD','OBJ HR','OBJ INS','OBJ SBO','OBJ PC','OBJ ST'];
 
 function downloadCsvTemplate() {
   const header = CSV_COLUMNS.join(',');
@@ -657,7 +653,7 @@ async function _executeCsvImport(users) {
       PERUSAHAAN: u['PERUSAHAAN'] || '', SUBCONT: u['SUBCONT'] || '',
       NAMA: u['NAMA'], NIK: u['NIK'] || '',
       JABATAN: u['JABATAN'] || '', DEPARTEMEN: u['DEPARTEMEN'] || '',
-      'NO WHATSAPP': u['NO WHATSAPP'] || '', PASSWORD: u['PASSWORD'],
+      PASSWORD: u['PASSWORD'],
       ROLE: 'USER',
       'OBJ HR': u['OBJ HR'] || '0', 'OBJ INS': u['OBJ INS'] || '0',
       'OBJ SBO': u['OBJ SBO'] || '0', 'OBJ PC': u['OBJ PC'] || '0',
@@ -992,7 +988,7 @@ const EXP_PREVIEW_COLS = [
   { keys: ['nama_pic'],                                                     label: 'PIC' },
 ];
 
-// Kolom untuk export (semua, tanpa WA)
+// Kolom untuk export (semua)
 const EXP_ALL_COLS = [
   { keys: ['report_type'],                                                         label: 'Tipe Laporan' },
   { keys: ['id'],                                                                  label: 'ID Laporan' },
@@ -1003,7 +999,6 @@ const EXP_ALL_COLS = [
   { keys: ['nik'],                                                                 label: 'NIK Pelapor' },
   { keys: ['jabatan'],                                                             label: 'Jabatan Pelapor' },
   { keys: ['departemen'],                                                          label: 'Departemen Pelapor' },
-  // NO WHATSAPP: dihilangkan
   { keys: ['tanggal_kejadian','tanggal_inspeksi'],                                 label: 'Tanggal Kejadian / Inspeksi' },
   { keys: ['shift_kejadian','shift_inspeksi'],                                     label: 'Shift' },
   { keys: ['lokasi_bahaya','lokasi_inspeksi','lokasi'],                            label: 'Lokasi' },
@@ -1020,7 +1015,6 @@ const EXP_ALL_COLS = [
   { keys: ['nik_pic'],                                                             label: 'NIK PIC' },
   { keys: ['jabatan_pic'],                                                         label: 'Jabatan PIC' },
   { keys: ['departemen_pic'],                                                      label: 'Departemen PIC' },
-  // NO WHATSAPP PIC: dihilangkan
   { keys: ['batas_waktu'],                                                         label: 'Batas Waktu' },
   { keys: ['status_perbaikan'],                                                    label: 'Status' },
   { keys: ['plan_status'],                                                         label: 'Status Rencana' },

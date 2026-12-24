@@ -16,9 +16,6 @@ function isPic(r) {
   if (!u) return false;
   const nikPic = String(getReportValue(r, ['nik_pic'], '') || '').trim();
   if (nikPic && nikPic === String(u.nik || '').trim()) return true;
-  const waPic = String(getReportValue(r, ['no_whatsapp_pic'], '') || '').replace(/\D/g, '');
-  const uWa   = String(u.no_whatsapp || '').replace(/\D/g, '');
-  if (waPic && uWa && waPic === uWa) return true;
   const namaPic = String(getReportValue(r, ['nama_pic'], '') || '').trim().toLowerCase();
   const uNama   = String(u.nama || '').trim().toLowerCase();
   return !!(namaPic && uNama && namaPic === uNama);
@@ -239,7 +236,7 @@ function renderDetail(r) {
   set('dfPic',     getReportValue(r, ['nama_pic','pic','penanggung_jawab'], '-'));
   set('dfDueDate', fmt(getReportValue(r, ['batas_waktu','due_date','tanggal_due','tgl_jatuh_tempo'], '-')));
 
-  // WA PIC badge
+  // Status notifikasi PIC (email/push)
   renderWaBadge(r, isInspection);
 
   const statusBadge = document.getElementById('dfStatusBadge');

@@ -10,6 +10,7 @@ const webPush = require('web-push');
 const { parseRosterCsv } = require('../lib/roster');
 const { rencanakanAlur } = require('../lib/alur-laporan');
 const { rencanakanRekap, htmlEmailPic, htmlEmailKepala, htmlEmailShe } = require('../lib/rekap-mingguan');
+const TeksLaporan = require('../lib/teks-laporan');
 
 // [PUSH-START] VAPID setup — lazy init agar tidak crash jika env belum diset
 let _vapidSet = false;
@@ -1248,7 +1249,6 @@ function hasilMasuk(user, forceChange) {
       departemen: String(user['DEPARTEMEN'] || '').trim(),
       perusahaan: String(user['PERUSAHAAN'] || '').trim(),
       subcont: String(user['SUBCONT'] || user['PERUSAHAAN SUBCONT(1)'] || '').trim(),
-      no_whatsapp: String(user['NO WHATSAPP'] || '').trim(),
       email,
       email_verified: emailVerified,
       email_required: emailRequired,
@@ -1336,7 +1336,7 @@ function normalizeRole(role) { return String(role || '').trim().toUpperCase().re
 function isSuperAdmin(role) { return normalizeRole(role) === 'SUPER_ADMIN'; }
 function isAdminOrAbove(role) { const r = normalizeRole(role); return r === 'ADMIN' || r === 'SUPER_ADMIN'; }
 
-const KARYAWAN_HEADERS = ['PERUSAHAAN','SUBCONT','NAMA','NIK','JABATAN','DEPARTEMEN','NO WHATSAPP','PASSWORD','ROLE','OBJ HR','OBJ INS','OBJ SBO','OBJ PC','EMAIL','EMAIL_VERIFIED_AT'];
+const KARYAWAN_HEADERS = ['PERUSAHAAN','SUBCONT','NAMA','NIK','JABATAN','DEPARTEMEN','PASSWORD','ROLE','OBJ HR','OBJ INS','OBJ SBO','OBJ PC','EMAIL','EMAIL_VERIFIED_AT'];
 const PENDING_HEADERS  = ['ID','TIMESTAMP','ACTION','PROPOSED_BY_NIK','PROPOSED_BY_NAMA','PERUSAHAAN','TARGET_NIK','DATA','STATUS','REVIEWED_BY','REVIEWED_AT','REJECTION_REASON'];
 
 async function ensurePendingHeaders(sheets) {
@@ -1481,23 +1481,6 @@ async function kirimNotifKuisST(sheets, scheduleId = '') {
   return { status: 'ok', diproses: siap.length - cuti, pushTerkirim: terkirim, tundaCuti: cuti, menungguKuis: rows.length - siap.length };
 }
 
-// Resolve NIK dari nomor WA — untuk hazard report yang tidak menyimpan nik_pic
-async function resolveNikFromWa(sheets, wa) {
-  if (!wa) return '';
-  const phone = String(wa).replace(/\D/g, '');
-  if (!phone) return '';
-  // Normalise ke 62-prefix agar "081x" == "6281x" == "81x"
-  const norm = p => p.replace(/^0/, '62').replace(/^(?!62)/, '62');
-  const target = norm(phone);
-  const karyawan = await _karyawanRows(sheets);
-  // Header sheet adalah 'NO WHATSAPP' dan 'NIK' (uppercase sesuai KARYAWAN_HEADERS)
-  const match = karyawan.find(r => norm(String(r['NO WHATSAPP'] || '').replace(/\D/g, '')) === target);
-  const nik = String(match?.['NIK'] || '').trim();
-  console.log(`[push] resolveNikFromWa wa="${wa}" target="${target}" found=${!!match} nik="${nik}"`);
-  return nik;
-}
-// [PUSH-END]
-
 async function getKaryawan(sheets, auth) {
   const rows = await _karyawanRows(sheets);
   const roleKey = rows.length ? (Object.keys(rows[0]).find(k => k.trim().toUpperCase() === 'ROLE') || 'ROLE') : 'ROLE';
@@ -1541,14 +1524,11 @@ async function proposeChange(sheets, auth, action, data) {
     spreadsheetId: SPREADSHEET_ID, range: 'Pending_Changes',
     valueInputOption: 'USER_ENTERED', requestBody: { values: [row] }
   });
-  // WA ke semua SUPER_ADMIN
+  // Notifikasi ke semua SUPER_ADMIN (email + push lewat NIK)
   const karyawan = await _karyawanRows(sheets);
   for (const sa of karyawan.filter(r => isSuperAdmin(r['ROLE']))) {
-    if (sa['NO WHATSAPP']) {
-      const msg = `Halo ${sa['NAMA']}, ada permohonan *${action.toUpperCase()}* data karyawan dari *${auth.nama}* (${auth.perusahaan}).\n\n👤 User: ${data.NAMA || data.NIK || '-'}\n\nSilakan buka dashboard untuk review dan approval.`;
-      await sendWaNotification(sa['NO WHATSAPP'], msg).catch(() => {});
-      await new Promise(r => setTimeout(r, 2500)); // jeda antar SUPER_ADMIN — hindari spam detection
-    }
+    const msg = `Halo ${sa['NAMA']}, ada permohonan *${action.toUpperCase()}* data karyawan dari *${auth.nama}* (${auth.perusahaan}).\n\n👤 User: ${data.NAMA || data.NIK || '-'}\n\nSilakan buka dashboard untuk review dan approval.`;
+    await _notifyPerson(sheets, { nik: sa['NIK'], nama: sa['NAMA'] }, `[ONE-SAP] Permohonan ${action.toUpperCase()} data karyawan`, msg, 'https://sap-ebl.vercel.app/admin.html').catch(() => {});
   }
   return { status: 'success', message: 'Permohonan dikirim, menunggu persetujuan SUPER ADMIN.', id };
 }
@@ -1638,15 +1618,15 @@ async function reviewChange(sheets, auth, changeId, decision, reason) {
     ]}
   });
 
-  // WA ke proposer
+  // Notifikasi ke pengusul (email + push lewat NIK)
   const proposerNik = String(rows[rowIdx][col('PROPOSED_BY_NIK')] || '');
   const karyawan = await _karyawanRows(sheets);
   const proposer = karyawan.find(r => String(r['NIK'] || '').trim() === proposerNik);
-  if (proposer?.['NO WHATSAPP']) {
+  if (proposer) {
     const icon = decision === 'APPROVE' ? '✅' : '❌';
     let msg = `Halo ${proposer['NAMA']}, permohonan perubahan data karyawan kamu *${icon} ${newStatus}*`;
     if (decision === 'REJECT' && reason) msg += `\n\nAlasan: ${reason}`;
-    await sendWaNotification(proposer['NO WHATSAPP'], msg).catch(() => {});
+    await _notifyPerson(sheets, { nik: proposer['NIK'], nama: proposer['NAMA'] }, `[ONE-SAP] Permohonan perubahan data ${newStatus}`, msg, 'https://sap-ebl.vercel.app/admin.html').catch(() => {});
   }
   return { status: 'success', message: `Permohonan berhasil ${decision === 'APPROVE' ? 'disetujui' : 'ditolak'}.` };
 }
@@ -1981,7 +1961,6 @@ function mapInspectionValue(header, data) {
     'JENIS INSPEKSI': data.jenis_inspeksi,   // was 'JENIS_INSPEKSI' — never matched after transform
     'PERUSAHAAN': data.perusahaan, 'PERUSAHAAN SUBCONT(1)': data.subcont1, 'SUBCONT1': data.subcont1,
     'NAMA': data.nama, 'NIK': data.nik, 'JABATAN': data.jabatan, 'DEPARTEMEN': data.departemen,
-    'NO WHATSAPP': data.no_whatsapp,
     'TANGGAL KEJADIAN': data.tanggal_inspeksi, 'TANGGAL INSPEKSI': data.tanggal_inspeksi,
     'SHIFT KEJADIAN': data.shift_inspeksi, 'SHIFT INSPEKSI': data.shift_inspeksi,
     'LOKASI': data.lokasi_inspeksi, 'LOKASI INSPEKSI': data.lokasi_inspeksi,
@@ -1992,7 +1971,6 @@ function mapInspectionValue(header, data) {
     'TINDAKAN USULAN PIC': data.tindakan_usulan_pic,
     'PERUSAHAAN PIC': data.perusahaan_pic, 'PERUSAHAAN SUBCONT(2)': data.subcont2, 'SUBCONT2': data.subcont2,
     'DEPARTEMEN PIC': data.departemen_pic, 'JABATAN PIC': data.jabatan_pic, 'NAMA PIC': data.nama_pic,
-    'NO WHATTSAPP PIC': data.no_whatsapp_pic, 'NO WHATSAPP PIC': data.no_whatsapp_pic,
     'NIK PIC': data.nik_pic, 'BATAS WAKTU': data.batas_waktu,
     'UPLOAD FOTO PERBAIKAN PIC': data.upload_foto_perbaikan_pic,
     'STATUS PERBAIKAN': data.status_perbaikan,
@@ -2004,85 +1982,6 @@ function mapInspectionValue(header, data) {
   return '';
 }
 
-async function resolveWaFromNik(sheets, nik) {
-  if (!nik) return '';
-  const rows = await _karyawanRows(sheets);
-  const match = rows.find(r => String(r['NIK'] || '').trim() === String(nik).trim());
-  return String(match?.['NO WHATSAPP'] || '').replace(/\D/g, '');
-}
-
-async function resolveWaByIdentity(sheets, perusahaan, subcont, nama) {
-  if (!nama) return '';
-  const rows = await _karyawanRows(sheets);
-  const norm = s => String(s || '').trim().toUpperCase();
-  const match = rows.find(r =>
-    norm(r['NAMA']) === norm(nama) &&
-    norm(r['PERUSAHAAN']) === norm(perusahaan) &&
-    norm(r['SUBCONT'] || r['PERUSAHAAN']) === norm(subcont || perusahaan)
-  );
-  return String(match?.['NO WHATSAPP'] || '').replace(/\D/g, '');
-}
-
-// WA dinonaktifkan → notifikasi dialihkan ke EMAIL pemilik nomor tsb (2026-10-06).
-// Peta nomor WA → email karyawan, cache 5 menit.
-let _waEmailMap = null, _waEmailExp = 0;
-const _normWa = (v) => String(v ?? '').replace(/\D/g, '').replace(/^62/, '0');
-async function _emailForWa(target) {
-  if (!_waEmailMap || Date.now() > _waEmailExp) {
-    const rows = await getSql()`SELECT data FROM karyawan WHERE coalesce(data->>'EMAIL', '') <> ''`;
-    _waEmailMap = new Map();
-    for (const { data: d } of rows) { const w = _normWa(d['NO WHATSAPP']); if (w) _waEmailMap.set(w, String(d.EMAIL).trim()); }
-    _waEmailExp = Date.now() + 300e3;
-  }
-  return _waEmailMap.get(_normWa(target)) || '';
-}
-async function _waAsEmail(target, message) {
-  try {
-    const to = await _emailForWa(target);
-    if (!to) return false;
-    const msg = String(message || '');
-    const url = (msg.match(/https?:\/\/\S+/) || [])[0] || '';
-    const text = msg.replace(/\*/g, '').replace(/\n?🔗[^\n]*https?:\/\/\S+/g, '').trim();
-    const id = (text.match(/\b(?:HR|INSP|SBO|PC)-[\w-]+/) || [])[0];
-    const first = (text.split('\n').find((l) => l.trim()) || 'Notifikasi').replace(/^Halo [^,]+,\s*/i, '');
-    const subject = `[ONE-SAP] ${id ? id + ' — ' : ''}${first.charAt(0).toUpperCase()}${first.slice(1, 90)}`;
-    return await _sendMail(to, subject, text, url);
-  } catch (e) { console.error('[wa→email]', e.message); return false; }
-}
-
-async function sendWaNotification(target, message, _attempt = 0) {
-  if (process.env.WA_ENABLED !== '1') return _waAsEmail(target, message); // WA Fonnte DINONAKTIFKAN (2026-10-06, akun sering kena banned). Nyalakan lagi: env WA_ENABLED=1 lalu redeploy.
-  const token = process.env.FONNTE_TOKEN;
-  if (!token || !target) return false;
-  const phone = String(target).replace(/\D/g, '').replace(/^0/, '62');
-  const payload = new URLSearchParams({ target: phone, message, delay: '3', countryCode: '62' }).toString();
-  const ok = await new Promise(resolve => {
-    const req = https.request({
-      hostname: 'api.fonnte.com', path: '/send', method: 'POST',
-      headers: { 'Authorization': token, 'Content-Type': 'application/x-www-form-urlencoded', 'Content-Length': Buffer.byteLength(payload) }
-    }, res => {
-      let body = '';
-      res.on('data', d => { body += d; });
-      res.on('end', () => {
-        try { resolve(JSON.parse(body).status === true); }
-        catch { resolve(false); }
-      });
-    });
-    req.on('error', () => resolve(false));
-    // Batas 8 dtk (2026-10-06): Fonnte macet dulu menahan fungsi sampai timeout
-    // 30 dtk → klien lihat error padahal laporan SUDAH tersimpan → kirim ulang → dobel.
-    req.setTimeout(8000, () => { req.destroy(); resolve('timeout'); });
-    req.write(payload);
-    req.end();
-  });
-  if (ok === 'timeout') return false; // tak diulang — waktu fungsi terbatas
-  // #3 — 1x retry setelah 2 detik jika gagal
-  if (!ok && _attempt === 0) {
-    await new Promise(r => setTimeout(r, 2000));
-    return sendWaNotification(target, message, 1);
-  }
-  return ok;
-}
 
 async function ensureWaStatusColumn(sheets, sheetName) {
   const res = await sheets.spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: `${sheetName}!1:1` });
@@ -2123,24 +2022,23 @@ async function submitHazardReport(sheets, data) {
   await assertPicEligible(sheets, data.nik_pic, data.nama_pic); // Cuti (2026-08-20)
   const dupId = await _findByClientRef('hazard_report', data.client_ref);
   if (dupId) return { status: 'success', message: 'Hazard Report sudah tersimpan sebelumnya.', id: dupId, duplicate: true };
+  if (!TeksLaporan.teksBermakna(data.deskripsi_bahaya, 15))
+    throw Object.assign(new Error('Deskripsi bahaya terlalu singkat. Jelaskan kondisi yang terlihat (minimal 15 huruf), mis. "Kabel terkelupas di panel listrik office".'), { httpStatus: 400 });
+  for (const [k, label] of [['tindakan_langsung', 'Tindakan langsung'], ['tindakan_usulan_pic', 'Usulan tindakan untuk PIC']])
+    if (data[k] && !TeksLaporan.teksBermakna(data[k], 5)) throw Object.assign(new Error(`${label} belum jelas (minimal 5 huruf).`), { httpStatus: 400 });
+  // Peringatan laporan mirip (foto sama / deskripsi sama di hari yang sama): pelapor boleh tetap kirim
+  // (konfirmasi_dobel), tandanya tersimpan di peringatan_dobel untuk ditinjau admin.
+  const fotoMd5 = TeksLaporan.md5Foto(data.upload_foto_bahaya);
+  const mirip = await _hazardMirip(data, fotoMd5);
+  if (mirip && !data.konfirmasi_dobel) return { status: 'warning', kode: 'MIRIP', mirip: mirip.id, message: mirip.pesan };
   const id = 'HR-' + new Date().toISOString().replace(/\D/g, '').slice(0, 15);
   let fotoBahayaUrl = '';
   if (data.upload_foto_bahaya)
     fotoBahayaUrl = await saveMultipleImagesToDrive(data.upload_foto_bahaya, await driveSubfolderId(process.env.FOLDER_HAZARD_ID, 'HR'), id + '-Hazard');
 
-  // Resolve WA dari master data jika tidak dikirim dari form
-  if (!data.no_whatsapp && data.nik)
-    data.no_whatsapp = await resolveWaFromNik(sheets, data.nik).catch(() => '');
-  if (!data.no_whatsapp_pic) {
-    if (data.nik_pic)
-      data.no_whatsapp_pic = await resolveWaFromNik(sheets, data.nik_pic).catch(() => '');
-    else if (data.nama_pic)
-      data.no_whatsapp_pic = await resolveWaByIdentity(sheets, data.perusahaan_pic, data.subcont2, data.nama_pic).catch(() => '');
-  }
-
   // NIK PIC wajib tersimpan (dulu hilang: kolom sheet lama tak punya NIK PIC) — dipakai
   // notifikasi & cek hak PIC (assertReportRole).
-  data.nik_pic = await _resolveNikPic(sheets, { nik: data.nik_pic, nama: data.nama_pic, perusahaan: data.perusahaan_pic, wa: data.no_whatsapp_pic });
+  data.nik_pic = await _resolveNikPic(sheets, { nik: data.nik_pic, nama: data.nama_pic, perusahaan: data.perusahaan_pic });
 
   // Tanda tangan disimpan sebagai URL Drive (bukan base64) agar DB & daftar ramping.
   if (data.tanda_tangan && String(data.tanda_tangan).startsWith('data:'))
@@ -2151,11 +2049,11 @@ async function submitHazardReport(sheets, data) {
 
   const row = [
     id, new Date().toISOString(), data.perusahaan, data.subcont1, data.nama, data.nik,
-    data.jabatan, data.departemen, data.no_whatsapp, data.tanggal_kejadian, data.shift_kejadian,
+    data.jabatan, data.departemen, '', data.tanggal_kejadian, data.shift_kejadian,
     data.lokasi_bahaya, data.detail_lokasi_bahaya || '', data.jenis_bahaya, data.ketidaksesuaian_bahaya,
     data.sub_ketidaksesuaian, data.deskripsi_bahaya, data.tingkat_risiko, fotoBahayaUrl,
     data.tindakan_langsung, data.tindakan_usulan_pic, data.perusahaan_pic, data.subcont2,
-    data.departemen_pic, data.jabatan_pic, data.nama_pic, data.no_whatsapp_pic, data.batas_waktu,
+    data.departemen_pic, data.jabatan_pic, data.nama_pic, '', data.batas_waktu,
     '', 'OPEN', data.pernyataan, data.tanda_tangan
   ];
   // Bangun objek ter-normalisasi (key = header sheet ter-normalisasi) agar konsisten
@@ -2165,6 +2063,9 @@ async function submitHazardReport(sheets, data) {
   _hzHeaders.forEach((h, i) => { _hzData[normalizeHeader(h)] = row[i] ?? ''; });
   if (data.client_ref) _hzData.client_ref = String(data.client_ref);
   _hzData.nik_pic = data.nik_pic || '';
+  for (const k of ['no_whatsapp', 'no_whattsapp_pic', 'no_whatsapp_pic']) delete _hzData[k]; // WA dihapus 2026-12-24
+  if (fotoMd5.length) _hzData.foto_md5 = fotoMd5;
+  if (mirip) _hzData.peringatan_dobel = { mirip: mirip.id, jenis: mirip.jenis, at: new Date().toISOString() };
   for (const k of ['sub_lokasi_bahaya', 'sub_lokasi_lainnya', 'kode_temuan', 'keparahan', 'kemungkinan',
     'skor_risiko', 'kelas_temuan', 'risiko_kritis', 'jenis_area', 'temuan_berulang']) {
     if (data[k] !== undefined && data[k] !== '') _hzData[k] = data[k];
@@ -2175,11 +2076,29 @@ async function submitHazardReport(sheets, data) {
   if (_hzDup) return _hzDup;
 
   const waStatus = await _notifPicBaru(sheets, {
-    nik: data.nik_pic, nama: data.nama_pic, wa: data.no_whatsapp_pic, label: 'laporan hazard', id, batas: data.batas_waktu,
+    nik: data.nik_pic, nama: data.nama_pic, label: 'laporan hazard', id, batas: data.batas_waktu,
     baris: [`Lokasi: ${data.lokasi_bahaya}${data.detail_lokasi_bahaya ? ' - ' + data.detail_lokasi_bahaya : ''}`, `Temuan: ${data.jenis_bahaya}`],
   });
   await writeWaStatusToSheet(sheets, 'Hazard_Report', id, waStatus);
   return { status: 'success', message: 'Hazard Report berhasil disimpan.', id, wa_pic_status: waStatus };
+}
+
+// Laporan hazard yang sudah memakai foto yang sama (siapa pun pelapornya), atau dari NIK yang sama
+// dengan deskripsi sama di tanggal yang sama. Hanya baris pertama yang dibaca (hemat transfer).
+async function _hazardMirip(data, fotoMd5) {
+  const sql = getSql();
+  if (fotoMd5.length) {
+    const [r] = await sql`SELECT id, data->>'nama' AS nama, data->>'tanggal_kejadian' AS tgl FROM hazard_report
+      WHERE data->'foto_md5' ?| ${fotoMd5}::text[] ORDER BY id LIMIT 1`;
+    if (r) return { id: r.id, jenis: 'foto', pesan: `Foto ini sudah dipakai di laporan ${r.id} (${r.nama || '-'}, ${String(r.tgl || '').slice(0, 10)}). Satu kondisi bahaya cukup dilaporkan sekali, dan laporan dengan foto dipakai ulang akan ditinjau admin.` };
+  }
+  const kunci = TeksLaporan.kunciDeskripsi(data.deskripsi_bahaya);
+  if (data.nik && kunci) {
+    const [r] = await sql`SELECT id FROM hazard_report WHERE nik = ${String(data.nik)} AND data->>'tanggal_kejadian' = ${String(data.tanggal_kejadian || '')}
+      AND lower(regexp_replace(trim(data->>'deskripsi_bahaya'), '[[:space:]]+', ' ', 'g')) = ${kunci} ORDER BY id LIMIT 1`;
+    if (r) return { id: r.id, jenis: 'deskripsi', pesan: `Kamu sudah mengirim laporan dengan deskripsi yang sama di tanggal ini (${r.id}). Bila ini kondisi yang berbeda, tulis deskripsi yang membedakannya.` };
+  }
+  return null;
 }
 
 const INSPECTION_NAMES = {
@@ -2227,22 +2146,12 @@ async function submitInspectionReport(sheets, data) {
   if (data.upload_foto_inspeksi)
     fotoInspeksiUrl = await saveMultipleImagesToDrive(data.upload_foto_inspeksi, await driveSubfolderId(process.env.FOLDER_HAZARD_ID, 'INS'), id + '-Inspection');
 
-  // Resolve WA dari master data jika tidak dikirim dari form
-  if (!data.no_whatsapp && data.nik)
-    data.no_whatsapp = await resolveWaFromNik(sheets, data.nik).catch(() => '');
-  if (!data.no_whatsapp_pic) {
-    if (data.nik_pic)
-      data.no_whatsapp_pic = await resolveWaFromNik(sheets, data.nik_pic).catch(() => '');
-    else if (data.nama_pic)
-      data.no_whatsapp_pic = await resolveWaByIdentity(sheets, data.perusahaan_pic, data.subcont2, data.nama_pic).catch(() => '');
-  }
-
   // Tanda tangan disimpan sebagai URL Drive (bukan base64) agar DB & daftar ramping.
   if (data.tanda_tangan && String(data.tanda_tangan).startsWith('data:'))
     data.tanda_tangan = await saveBase64ImageToDrive(data.tanda_tangan, process.env.FOLDER_HAZARD_ID, id + '-TTD.png').catch(() => data.tanda_tangan);
 
   const headers = await getSheetHeaders(sheets, sheetName);
-  data.nik_pic = await _resolveNikPic(sheets, { nik: data.nik_pic, nama: data.nama_pic, perusahaan: data.perusahaan_pic, wa: data.no_whatsapp_pic });
+  data.nik_pic = await _resolveNikPic(sheets, { nik: data.nik_pic, nama: data.nama_pic, perusahaan: data.perusahaan_pic });
   const rowData = { ...data, id, timestamp: new Date().toISOString(), upload_foto_inspeksi: fotoInspeksiUrl, status_perbaikan: 'OPEN' };
   const row = headers.map(h => mapInspectionValue(h, rowData));
 
@@ -2251,6 +2160,7 @@ async function submitInspectionReport(sheets, data) {
   headers.forEach((h, i) => { _insData[normalizeHeader(h)] = row[i] ?? ''; });
   if (data.client_ref) _insData.client_ref = String(data.client_ref);
   _insData.nik_pic = data.nik_pic || '';
+  for (const k of ['no_whatsapp', 'no_whattsapp_pic', 'no_whatsapp_pic']) delete _insData[k]; // WA dihapus 2026-12-24
   _insData.kode_temuan = Taksonomi.kodeInspeksi(sheetName, _insData, PETA_CHECKLIST).join(','); // deteksi dini tahap 2
   const _insDup = await _insertOnce('inspection_report', data.client_ref, () => getSql()`
     INSERT INTO inspection_report (id, jenis, nik, perusahaan, status_perbaikan, data)
@@ -2258,7 +2168,7 @@ async function submitInspectionReport(sheets, data) {
   if (_insDup) return _insDup;
 
   const waStatus = await _notifPicBaru(sheets, {
-    nik: data.nik_pic, nama: data.nama_pic, wa: data.no_whatsapp_pic, label: 'laporan inspeksi', id, batas: data.batas_waktu,
+    nik: data.nik_pic, nama: data.nama_pic, label: 'laporan inspeksi', id, batas: data.batas_waktu,
     baris: [`Jenis: ${INSPECTION_NAMES[sheetName] || sheetName}`, `Lokasi: ${data.lokasi_inspeksi}${data.detail_lokasi_inspeksi ? ' - ' + data.detail_lokasi_inspeksi : ''}`],
   });
   await writeWaStatusToSheet(sheets, sheetName, id, waStatus);
@@ -2315,14 +2225,14 @@ async function submitPCReport(sheets, data) {
       (${new Date().toISOString()}, ${id}, ${data.tgl_pc || ''}, ${data.lokasi_pc || ''}, ${data.nama_coach || ''},
        ${data.nik_coach || ''}, ${data.jabatan_coach || ''}, ${data.departemen_coach || ''}, ${data.perusahaan_coach || ''},
        ${data.nama_coachee || ''}, ${data.nik_coachee || ''}, ${data.jabatan_coachee || ''}, ${data.departemen_coachee || ''},
-       ${data.perusahaan_coachee || ''}, ${data.subcont_coachee || ''}, ${data.no_wa_coachee || ''},
+       ${data.perusahaan_coachee || ''}, ${data.subcont_coachee || ''}, ${''},
        ${data.topik_coaching || ''}, ${data.judul_coaching || ''}, ${data.deskripsi_coaching || ''},
        ${data.komitmen_perbaikan || ''}, ${data.batas_waktu_pc || ''}, ${fotoUrl}, 'OPEN', ${ref})`, 'Personal Contact');
   if (pcDup) return pcDup;
 
-  // Kirim WA ke coachee
-  let waStatus = 'TIDAK ADA WA';
-  if (data.no_wa_coachee && data.nama_coachee) {
+  // Notifikasi ke coachee (email + push lewat NIK)
+  let waStatus = 'TIDAK ADA COACHEE';
+  if (data.nik_coachee || data.nama_coachee) {
     const msg = `Halo ${data.nama_coachee}, kamu mendapat Personal Contact dari ${data.nama_coach || 'Coach'}.\n\n` +
       `📋 *${id}*\n` +
       `🏷️ Topik: ${data.topik_coaching || '-'}\n` +
@@ -2330,8 +2240,8 @@ async function submitPCReport(sheets, data) {
       `🤝 Komitmen: ${data.komitmen_perbaikan || '-'}\n` +
       `⏰ Batas waktu: ${data.batas_waktu_pc || '-'}\n\n` +
       `🔗 Lihat & konfirmasi: https://sap-ebl.vercel.app/pc.html`;
-    const sent = await sendWaNotification(data.no_wa_coachee, msg).catch(() => false);
-    waStatus = sent ? 'TERKIRIM' : 'GAGAL';
+    const r = await _notifyPerson(sheets, { nik: data.nik_coachee, nama: data.nama_coachee }, `[ONE-SAP] ${id} — Personal Contact untukmu`, msg, 'https://sap-ebl.vercel.app/pc.html').catch(() => ({}));
+    waStatus = r.email ? 'TERKIRIM' : 'GAGAL';
   }
   await sql`UPDATE pc_report SET wa_pic_status = ${waStatus} WHERE id = ${id}`;
 
@@ -2550,10 +2460,6 @@ async function submitSBOReport(sheets, data) {
   if (hasFinding && data.foto_temuan)
     fotoUrl = await saveMultipleImagesToDrive(data.foto_temuan, await driveSubfolderId(process.env.FOLDER_HAZARD_ID, 'SBO'), id + '-SBO');
 
-  if (hasFinding && !data.no_wa_pic && data.nik_pic)
-    data.no_wa_pic = await resolveWaFromNik(sheets, data.nik_pic).catch(() => '');
-  if (hasFinding && !data.no_wa_pic && data.nama_pic)
-    data.no_wa_pic = await resolveWaByIdentity(sheets, data.perusahaan_pic, data.subcont_pic, data.nama_pic).catch(() => '');
 
   const F = v => hasFinding ? (v || '') : ''; // field hanya diisi bila ada temuan
   const sboDup = await _insertOnce('sbo_report', ref, () => sql`
@@ -2572,7 +2478,7 @@ async function submitSBOReport(sheets, data) {
        ${data.apd || ''}, ${data.alat_peralatan || ''}, ${data.prosedur || ''}, ${data.kebersihan || ''}, ${data.status_observasi || 'AMAN'},
        ${F(data.jenis_temuan)}, ${F(data.kategori_temuan)}, ${F(data.deskripsi_temuan)}, ${fotoUrl}, ${F(data.rencana_tindakan)},
        ${F(data.referensi_sop)}, ${F(data.nama_pic)}, ${F(data.nik_pic)}, ${F(data.perusahaan_pic)}, ${F(data.subcont_pic)},
-       ${F(data.departemen_pic)}, ${F(data.jabatan_pic)}, ${F(data.no_wa_pic)}, ${F(data.batas_waktu)},
+       ${F(data.departemen_pic)}, ${F(data.jabatan_pic)}, ${''}, ${F(data.batas_waktu)},
        ${''}, ${hasFinding ? 'OPEN' : 'AMAN'}, ${data.pernyataan || ''}, ${''}, ${ref})`, 'Laporan SBO');
   if (sboDup) return sboDup;
   // Deteksi dini tahap 2: item Tidak Aman → kode taksonomi. Gagal tidak membatalkan laporan.
@@ -2581,8 +2487,8 @@ async function submitSBOReport(sheets, data) {
     catch (e) { console.error('[kodeSbo]', e.message); }
   }
 
-  let waStatus = 'TIDAK ADA WA';
-  if (hasFinding && data.no_wa_pic && data.nama_pic) {
+  let waStatus = 'TIDAK ADA PIC';
+  if (hasFinding && (data.nik_pic || data.nama_pic)) {
     const msg = `Halo ${data.nama_pic}, kamu ditunjuk sebagai PIC untuk laporan SBO baru.\n\n` +
       `📋 *${id}*\n` +
       `👷 Observer: ${data.nama_observer}\n` +
@@ -2591,8 +2497,9 @@ async function submitSBOReport(sheets, data) {
       `🔍 Temuan: ${data.jenis_temuan || '-'}\n` +
       `⏰ Batas waktu: ${data.batas_waktu || '-'}\n\n` +
       `🔗 Detail: https://sap-ebl.vercel.app/sbo.html`;
-    const sent = await sendWaNotification(data.no_wa_pic, msg).catch(() => false);
-    waStatus = sent ? 'TERKIRIM' : 'GAGAL';
+    // push dikirim terpisah di bawah
+    const r = await _notifyPerson(sheets, { nik: data.nik_pic, nama: data.nama_pic }, `[ONE-SAP] ${id} — Kamu ditunjuk sebagai PIC SBO`, msg, 'https://sap-ebl.vercel.app/sbo.html', { push: false }).catch(() => ({}));
+    waStatus = r.email ? 'TERKIRIM' : 'GAGAL';
   }
   await sql`UPDATE sbo_report SET wa_pic_status = ${waStatus} WHERE id = ${id}`;
 
@@ -2637,7 +2544,7 @@ async function _disputeLoad(modul, id) {
     return {
       modul, id: idT, label: 'SBO', lokasi: r.lokasi, perusahaan: r.perusahaan_observer,
       status: String(r.status_perbaikan || '').toUpperCase(), batas: r.batas_waktu, tanggal: r.timestamp || r.tgl_observasi,
-      pic: { nik: r.nik_pic, nama: r.nama_pic, wa: r.no_wa_pic },
+      pic: { nik: r.nik_pic, nama: r.nama_pic },
       pelapor: { nik: r.nik_observer, nama: r.nama_observer },
       dispute: r.pic_dispute || null,
       url: `${APP_URL}/sbo.html?id=${encodeURIComponent(idT)}`,
@@ -2652,8 +2559,8 @@ async function _disputeLoad(modul, id) {
     modul, id: idT, label: modul === 'INSPECTION' ? 'Inspeksi' : 'Hazard',
     lokasi: d.lokasi_bahaya || d.lokasi || d.lokasi_inspeksi || '', perusahaan: d.perusahaan,
     status: String(d.status_perbaikan || 'OPEN').toUpperCase(), batas: d.batas_waktu, tanggal: d.timestamp,
-    pic: { nik: d.nik_pic, nama: d.nama_pic, wa: d.no_whattsapp_pic || d.no_whatsapp_pic },
-    pelapor: { nik: d.nik, nama: d.nama, wa: d.no_whatsapp },
+    pic: { nik: d.nik_pic, nama: d.nama_pic },
+    pelapor: { nik: d.nik, nama: d.nama },
     dispute: d.pic_dispute || null,
     url: `${APP_URL}/laporan-detail.html?id=${encodeURIComponent(idT)}`,
   };
@@ -2666,7 +2573,7 @@ async function _disputeSave(d, dispute, patch) {
     if (patch) {
       await sql`UPDATE sbo_report SET pic_dispute = ${JSON.stringify(dispute)}::jsonb,
         nama_pic = ${patch.nama}, nik_pic = ${patch.nik}, perusahaan_pic = ${patch.perusahaan},
-        departemen_pic = ${patch.departemen}, jabatan_pic = ${patch.jabatan}, no_wa_pic = ${patch.wa},
+        departemen_pic = ${patch.departemen}, jabatan_pic = ${patch.jabatan},
         batas_waktu = ${patch.batas}, wa_pic_status = ''
         WHERE id = ${d.id}`;
     } else {
@@ -2677,7 +2584,7 @@ async function _disputeSave(d, dispute, patch) {
   const obj = { pic_dispute: dispute };
   if (patch) Object.assign(obj, {
     nama_pic: patch.nama, nik_pic: patch.nik, perusahaan_pic: patch.perusahaan, departemen_pic: patch.departemen,
-    jabatan_pic: patch.jabatan, no_whattsapp_pic: patch.wa, no_whatsapp_pic: patch.wa, batas_waktu: patch.batas,
+    jabatan_pic: patch.jabatan, batas_waktu: patch.batas,
     wa_pic_status: '',
     // PIC baru mulai dari awal: rencana/closing PIC lama dibatalkan.
     status_perbaikan: 'OPEN', plan_status: '', rencana_tindakan: '', tanggal_rencana: '',
@@ -2696,8 +2603,6 @@ async function _disputeSave(d, dispute, patch) {
 function _isDisputePic(d, auth, me) {
   const nik = String(auth.nik || '').trim();
   if (d.pic.nik && String(d.pic.nik).trim() === nik) return true;
-  const wa = (s) => String(s || '').replace(/\D/g, '').replace(/^62/, '0');
-  if (d.pic.wa && me && wa(me['NO WHATSAPP']) && wa(d.pic.wa) === wa(me['NO WHATSAPP'])) return true;
   const nm = String(me?.NAMA || auth.nama || '').trim().toLowerCase();
   return !!(d.pic.nama && nm && String(d.pic.nama).trim().toLowerCase() === nm);
 }
@@ -2720,47 +2625,42 @@ async function _sendMail(to, subject, text, url, html) {
   return true;
 }
 
-// Kirim ke satu orang lewat semua kanal yang tersedia (email, WA, push) — best-effort.
+// Kirim ke satu orang lewat email + push (by NIK) — best-effort. WA dihapus 2026-12-24.
 async function _notifyPerson(sheets, person, subject, text, url, { push = true, html } = {}) {
   let k = person.nik ? await _rosterByNik(person.nik) : null;
   if (!k && person.nama) {
     k = (await getSql()`SELECT data FROM karyawan WHERE upper(data->>'NAMA') = upper(${String(person.nama).trim()}) LIMIT 1`)[0]?.data || null;
   }
   const email = String(k?.EMAIL || '').trim();
-  const wa = String(person.wa || k?.['NO WHATSAPP'] || '').replace(/\D/g, '');
   const nik = person.nik || k?.NIK;
   // Teks pesan lama berformat WA (*tebal*, baris 🔗 link) → dibersihkan untuk email.
   const teksEmail = String(text).replace(/\*/g, '').replace(/\n?🔗[^\n]*/g, '').trim();
   const [rEmail] = await Promise.allSettled([
     email && _sendMail(email, subject, teksEmail, url, html),
-    wa && process.env.WA_ENABLED === '1' && sendWaNotification(wa, `${text}\n\n🔗 ${url}`),
     push && nik && sendPushToNik(sheets, String(nik), { title: subject, body: teksEmail.slice(0, 140), url }),
   ]);
   return { email: rEmail.status === 'fulfilled' && rEmail.value === true };
 }
 
 // NIK PIC dari roster bila form tidak mengirimnya (laporan lama / form versi lama):
-// cocokkan nama + perusahaan, lalu nomor WA (2026-10-12, alur pelaporan A1).
-async function _resolveNikPic(sheets, { nik, nama, perusahaan, wa }) {
+// cocokkan nama + perusahaan (2026-10-12, alur pelaporan A1).
+async function _resolveNikPic(sheets, { nik, nama, perusahaan }) {
   if (String(nik || '').trim()) return String(nik).trim();
   const rows = await _karyawanRows(sheets).catch(() => []);
   const norm = (v) => String(v || '').trim().toUpperCase();
   const samaNama = nama ? rows.filter((r) => norm(r['NAMA']) === norm(nama)) : [];
   const pas = samaNama.find((r) => norm(r['PERUSAHAAN']) === norm(perusahaan)) || (samaNama.length === 1 ? samaNama[0] : null);
-  if (pas?.NIK) return String(pas.NIK).trim();
-  const w = _normWa(wa);
-  const lewatWa = w ? rows.find((r) => _normWa(r['NO WHATSAPP']) === w) : null;
-  return String(lewatWa?.NIK || '').trim();
+  return String(pas?.NIK || '').trim();
 }
 
 // Notifikasi "kamu ditunjuk sebagai PIC" lewat NIK (email + push). Status = TERKIRIM bila email
 // benar-benar terkirim; GAGAL bila PIC tak punya email (perlu dilengkapi / diingatkan manual).
-async function _notifPicBaru(sheets, { nik, nama, wa, label, id, batas, baris }) {
+async function _notifPicBaru(sheets, { nik, nama, label, id, batas, baris }) {
   if (!nik && !nama) return 'TIDAK ADA PIC';
   const url = `https://sap-ebl.vercel.app/laporan-detail.html?id=${id}`;
   const text = `Halo ${nama || ''}, kamu ditunjuk sebagai PIC untuk ${label} baru ${id}.\n\n` +
     `${baris.filter(Boolean).join('\n')}\nBatas waktu: ${batas || '-'}\n\nSilakan kirim rencana tindakan di ONE-SAP.`;
-  const r = await _notifyPerson(sheets, { nik, nama, wa }, `[ONE-SAP] ${id} — Kamu ditunjuk sebagai PIC`, text, url).catch(() => ({ email: false }));
+  const r = await _notifyPerson(sheets, { nik, nama }, `[ONE-SAP] ${id} — Kamu ditunjuk sebagai PIC`, text, url).catch(() => ({ email: false }));
   return r.email ? 'TERKIRIM' : 'GAGAL';
 }
 
@@ -2811,7 +2711,7 @@ async function resolvePicDispute(sheets, auth, data) {
   const admin = (await _rosterByNik(auth.nik))?.NAMA || auth.nama || 'Admin';
   const now = new Date().toISOString();
   const log = Array.isArray(cur.log) ? cur.log : [];
-  const oldPic = { nik: d.pic.nik, nama: d.pic.nama, wa: d.pic.wa };
+  const oldPic = { nik: d.pic.nik, nama: d.pic.nama };
 
   if (data.keputusan === 'TOLAK') {
     if (!catatan) throw new Error('Isi alasan penolakan.');
@@ -2841,14 +2741,14 @@ async function resolvePicDispute(sheets, auth, data) {
   }
   const patch = {
     nik: baruNik, nama: baru.NAMA || '', jabatan: baru.JABATAN || '', departemen: baru.DEPARTEMEN || '',
-    perusahaan: baru.PERUSAHAAN || '', wa: String(baru['NO WHATSAPP'] || '').replace(/\D/g, ''), batas,
+    perusahaan: baru.PERUSAHAAN || '', batas,
   };
   await _disputeSave(d, { ...cur, status: 'DIGANTI', resolved_by: admin, resolved_at: now, catatan, pic_baru: patch.nama,
     log: [...log, { type: 'DIGANTI', at: now, by_nama: admin, dari: oldPic.nama || '', ke: patch.nama, batas, catatan }] }, patch);
 
   const info = `Laporan ${d.label} ${d.id}${d.lokasi ? ` (${d.lokasi})` : ''}`;
   await Promise.allSettled([
-    _notifyPerson(sheets, { nik: patch.nik, nama: patch.nama, wa: patch.wa }, `Kamu ditunjuk sebagai PIC — ${d.id}`,
+    _notifyPerson(sheets, { nik: patch.nik, nama: patch.nama }, `Kamu ditunjuk sebagai PIC — ${d.id}`,
       `Halo ${patch.nama}, kamu ditetapkan sebagai PIC ${info} menggantikan ${oldPic.nama || 'PIC sebelumnya'}.\n\nBatas waktu: ${batas}${catatan ? `\nCatatan admin: ${catatan}` : ''}`, d.url),
     _notifyPerson(sheets, { ...oldPic, nik: cur.by_nik || oldPic.nik }, `Kamu tidak lagi PIC — ${d.id}`,
       `Halo ${oldPic.nama || ''}, pengajuan kamu disetujui. PIC ${info} kini ${patch.nama}. Kamu tidak perlu menindaklanjuti laporan ini lagi.`, d.url),
@@ -2969,17 +2869,15 @@ async function submitActionPlan(sheets, data, sheetName, auth) {
     'PLAN_STATUS':       'pending_review',
     'PLAN_SUBMITTED_AT': new Date().toISOString(),
   });
-  const noWa = reportRow['no_whatsapp'] || '';
   const nama  = reportRow['nama'] || '';
   {
     const msg = `Halo ${nama}, PIC telah menyampaikan rencana tindakan untuk laporan *${data.id}*.\n\n` +
       `📋 Rencana: ${data.rencana_tindakan.trim()}\n📅 Tanggal rencana: ${data.tanggal_rencana || '-'}\n\n` +
       `Silakan berikan persetujuan:\n🔗 https://sap-ebl.vercel.app/laporan-detail.html?id=${data.id}`;
-    await _notifyPerson(sheets, { nik: reportRow['nik'] || reportRow['nik_pelapor'], nama, wa: noWa }, `[ONE-SAP] ${data.id} — Rencana tindakan menunggu persetujuanmu`, msg, `https://sap-ebl.vercel.app/laporan-detail.html?id=${data.id}`, { push: false }).catch(() => {});
+    await _notifyPerson(sheets, { nik: reportRow['nik'] || reportRow['nik_pelapor'], nama }, `[ONE-SAP] ${data.id} — Rencana tindakan menunggu persetujuanmu`, msg, `https://sap-ebl.vercel.app/laporan-detail.html?id=${data.id}`, { push: false }).catch(() => {});
   }
   // [PUSH-START]
-  const reporterNik = reportRow['nik'] || reportRow['nik_pelapor'] ||
-    await resolveNikFromWa(sheets, reportRow['no_whatsapp']).catch(() => '');
+  const reporterNik = reportRow['nik'] || reportRow['nik_pelapor'] || '';
   console.log(`[push] submitActionPlan reporterNik="${reporterNik}" id=${data.id}`);
   if (reporterNik) await sendPushToNik(sheets, reporterNik, {
     title: 'Rencana Tindakan Masuk 📋',
@@ -3005,19 +2903,16 @@ async function reviewActionPlan(sheets, data, sheetName, auth) {
   };
   if (decision === 'approved') fields['STATUS PERBAIKAN'] = 'PROGRESS';
   const reportRow = await updateWorkflowFields(sheets, sheetName, data.id, fields);
-  const noWaPic = reportRow['no_whatsapp_pic'] || '';
   const namaPic = reportRow['nama_pic'] || '';
   {
     const msg = decision === 'approved'
       ? `Halo ${namaPic}, rencana tindakan untuk laporan *${data.id}* telah ✅ *DISETUJUI* ${data.otomatis ? 'otomatis (pelapor tidak merespons 2 hari)' : 'oleh pelapor'}.\n\nSilakan lanjutkan perbaikan:\n🔗 https://sap-ebl.vercel.app/laporan-detail.html?id=${data.id}`
       : `Halo ${namaPic}, rencana tindakan untuk laporan *${data.id}* ❌ *DITOLAK* oleh pelapor.\n\n💬 Komentar: ${data.comment}\n\nSilakan revisi rencana:\n🔗 https://sap-ebl.vercel.app/laporan-detail.html?id=${data.id}`;
-    await _notifyPerson(sheets, { nik: reportRow['nik_pic'], nama: namaPic, wa: noWaPic }, `[ONE-SAP] ${data.id} — Rencana tindakan ${decision === 'approved' ? 'disetujui' : 'ditolak'}`, msg, `https://sap-ebl.vercel.app/laporan-detail.html?id=${data.id}`, { push: false }).catch(() => {});
+    await _notifyPerson(sheets, { nik: reportRow['nik_pic'], nama: namaPic }, `[ONE-SAP] ${data.id} — Rencana tindakan ${decision === 'approved' ? 'disetujui' : 'ditolak'}`, msg, `https://sap-ebl.vercel.app/laporan-detail.html?id=${data.id}`, { push: false }).catch(() => {});
   }
   // [PUSH-START]
-  const picWaReview = reportRow['no_whatsapp_pic'] || reportRow['no_whattsapp_pic'] || '';
-  const picNikReview = reportRow['nik_pic'] ||
-    await resolveNikFromWa(sheets, picWaReview).catch(() => '');
-  console.log(`[push] reviewActionPlan decision=${decision} picWa="${picWaReview}" picNik="${picNikReview}" id=${data.id}`);
+  const picNikReview = reportRow['nik_pic'] || '';
+  console.log(`[push] reviewActionPlan decision=${decision} picNik="${picNikReview}" id=${data.id}`);
   if (picNikReview) await sendPushToNik(sheets, picNikReview, decision === 'approved'
     ? { title: 'Rencana Disetujui ✅', body: `Laporan ${data.id}: rencana kamu disetujui. Mulai perbaikan!`, url: `https://sap-ebl.vercel.app/laporan-detail.html?id=${data.id}` }
     : { title: 'Rencana Ditolak ❌', body: `Laporan ${data.id}: rencana kamu ditolak. Silakan revisi.`, url: `https://sap-ebl.vercel.app/laporan-detail.html?id=${data.id}` }
@@ -3070,11 +2965,10 @@ async function updateReport(sheets, data, sheetName, folderSuffix, auth, fotoSia
         title: 'Laporan Selesai ✅', body: `Laporan ${data.id} telah berhasil ditutup.`, url: detailUrl
       }).catch(() => {});
     } else {
-      const noWa = rowObj['no_whatsapp'] || '';
       const nama = rowObj['nama'] || rowObj['nama_observer'] || '';
       if (!isSBO) {
         const msg = `Halo ${nama}, PIC laporan *${data.id}* telah menyelesaikan perbaikan dan meminta konfirmasimu.\n\nSilakan konfirmasi apakah perbaikan sudah sesuai:\n🔗 ${detailUrl}`;
-        await _notifyPerson(sheets, { nik: reporterNik, nama, wa: noWa }, `[ONE-SAP] ${data.id} — Closing menunggu konfirmasimu`, msg, detailUrl, { push: false }).catch(() => {});
+        await _notifyPerson(sheets, { nik: reporterNik, nama }, `[ONE-SAP] ${data.id} — Closing menunggu konfirmasimu`, msg, detailUrl, { push: false }).catch(() => {});
       }
       if (reporterNik) await sendPushToNik(sheets, reporterNik, {
         title: isSBO ? 'PIC SBO Telah Submit Perbaikan 📸' : 'Perlu Konfirmasi Closing 🔔',
@@ -3195,16 +3089,14 @@ async function reviewClosing(sheets, data, sheetName, auth) {
 
   const reportRow = await updateWorkflowFields(sheets, sheetName, data.id, fields);
 
-  const noWaPic = reportRow['no_whatsapp_pic'] || '';
   const namaPic = reportRow['nama_pic'] || '';
   {
     const msg = decision === 'confirmed'
       ? `Halo ${namaPic}, closing laporan *${data.id}* telah ✅ *DIKONFIRMASI* ${data.otomatis ? 'otomatis (pelapor tidak merespons 3 hari)' : 'oleh pelapor'}. Laporan dinyatakan selesai.\n🔗 https://sap-ebl.vercel.app/laporan-detail.html?id=${data.id}`
       : `Halo ${namaPic}, closing laporan *${data.id}* ❌ *DITOLAK* oleh pelapor.\n\n💬 Catatan: ${data.comment}\n\nSilakan revisi dan submit ulang:\n🔗 https://sap-ebl.vercel.app/laporan-detail.html?id=${data.id}`;
-    await _notifyPerson(sheets, { nik: reportRow['nik_pic'], nama: namaPic, wa: noWaPic }, `[ONE-SAP] ${data.id} — Closing ${decision === 'confirmed' ? 'dikonfirmasi' : 'ditolak'}`, msg, `https://sap-ebl.vercel.app/laporan-detail.html?id=${data.id}`, { push: false }).catch(() => {});
+    await _notifyPerson(sheets, { nik: reportRow['nik_pic'], nama: namaPic }, `[ONE-SAP] ${data.id} — Closing ${decision === 'confirmed' ? 'dikonfirmasi' : 'ditolak'}`, msg, `https://sap-ebl.vercel.app/laporan-detail.html?id=${data.id}`, { push: false }).catch(() => {});
   }
-  const picWa  = reportRow['no_whatsapp_pic'] || reportRow['no_whattsapp_pic'] || '';
-  const picNik = reportRow['nik_pic'] || await resolveNikFromWa(sheets, picWa).catch(() => '');
+  const picNik = reportRow['nik_pic'] || '';
   if (picNik) await sendPushToNik(sheets, picNik, decision === 'confirmed'
     ? { title: 'Closing Dikonfirmasi ✅', body: `Laporan ${data.id} dinyatakan selesai oleh pelapor.`, url: `https://sap-ebl.vercel.app/laporan-detail.html?id=${data.id}` }
     : { title: 'Closing Ditolak ❌', body: `Laporan ${data.id}: closing ditolak. Silakan revisi dan submit ulang.`, url: `https://sap-ebl.vercel.app/laporan-detail.html?id=${data.id}` }
@@ -3526,7 +3418,7 @@ async function ssoOneesis(req, res, sheets) {
     // nonaktif di ONEESIS = sampai 30 hari masih bisa memantau. Perlu lebih cepat → cek ulang ke ONEESIS per permintaan.
     const token = jwt.sign({ nik, nama, role: 'PERUSAHAAN', perusahaan: namaPt, semua }, JWT_SECRET, { expiresIn: TOKEN_TTL });
     const user = {
-      nik, nama, jabatan: 'Akun Perusahaan', departemen: '', perusahaan: namaPt, subcont: '', no_whatsapp: '',
+      nik, nama, jabatan: 'Akun Perusahaan', departemen: '', perusahaan: namaPt, subcont: '',
       email: '', email_verified: true, email_required: false,
       role: semua ? 'SUPER_ADMIN' : 'ADMIN', // hanya untuk tampilan menu; server memakai token di atas
       pantau: true,
@@ -4437,7 +4329,7 @@ module.exports = async (req, res) => {
           if (!namaPic && !rep.nik_pic) throw new Error('PIC belum ditentukan di laporan ini.');
           const batas = rep.batas_waktu ? new Date(rep.batas_waktu).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
           const url = `https://sap-ebl.vercel.app/laporan-detail.html?id=${encodeURIComponent(rid)}`;
-          await _notifyPerson(sheets, { nik: rep.nik_pic, nama: namaPic, wa: rep.no_whatsapp_pic || rep.no_whattsapp_pic },
+          await _notifyPerson(sheets, { nik: rep.nik_pic, nama: namaPic },
             `Pengingat PIC: laporan ${rid}`,
             `Halo ${namaPic}, kamu PIC untuk laporan ${rid}${batas ? ` (batas waktu ${batas})` : ''}. Mohon segera ditindaklanjuti.\n\nDikirim oleh ${authUser.nama || 'Admin ONE-SAP'}.`, url);
           await writeWaStatusToSheet(sheets, rep.report_type === 'INSPECTION' ? rep.inspection_sheet : 'Hazard_Report', rid, 'TERKIRIM');
@@ -4772,13 +4664,10 @@ module.exports = async (req, res) => {
                 throw Object.assign(new Error('Akses ditolak: kamu bukan observee laporan ini.'), { httpStatus: 403 });
             }
             await _sql`UPDATE sbo_report SET pernyataan = ${data.pernyataan}, status_perbaikan = 'KOMITMEN' WHERE id = ${data.id}`;
-            const noWaPic = String(sboRow.no_wa_pic || '').trim();
             const namaPic = String(sboRow.nama_pic || '').trim();
-            if (noWaPic) {
-              await sendWaNotification(noWaPic,
-                `Halo ${namaPic || 'PIC'}, Observee telah menyatakan komitmen untuk laporan SBO *${data.id}*.\n\nSilakan lakukan tindak lanjut perbaikan:\n🔗 https://sap-ebl.vercel.app/sbo.html`
-              ).catch(() => {});
-            }
+            if (sboRow.nik_pic || namaPic)
+              await _notifyPerson(sheets, { nik: sboRow.nik_pic, nama: namaPic }, `[ONE-SAP] ${data.id} — Observee menyatakan komitmen`,
+                `Halo ${namaPic || 'PIC'}, Observee telah menyatakan komitmen untuk laporan SBO *${data.id}*.\n\nSilakan lakukan tindak lanjut perbaikan:\n🔗 https://sap-ebl.vercel.app/sbo.html`, 'https://sap-ebl.vercel.app/sbo.html').catch(() => {});
             result = { status: 'success', message: 'Komitmen observee berhasil disimpan.' };
           } else {
             // PIC melakukan tindak lanjut → langsung CLOSED

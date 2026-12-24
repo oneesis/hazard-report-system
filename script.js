@@ -44,8 +44,7 @@ async function loadMasterKaryawan() {
           'PERUSAHAAN': user.perusahaan || '',
           'SUBCONT': user.subcont || '',
           'JABATAN': user.jabatan || '',
-          'DEPARTEMEN': user.departemen || '',
-          'NO WHATSAPP': user.no_whatsapp || ''
+          'DEPARTEMEN': user.departemen || ''
         }];
         window.masterKaryawan = masterKaryawan;
       }
@@ -181,7 +180,7 @@ function autoFillData() {
 }
 
 function clearAutoFill() {
-  ["nik", "jabatan", "departemen", "no_whatsapp"].forEach(id => {
+  ["nik", "jabatan", "departemen"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.value = "";
   });
@@ -619,8 +618,8 @@ function loadDraft() {
       "perusahaan", "subcont1", "tanggal_kejadian", "shift_kejadian", 
       "detail_lokasi_bahaya", "deskripsi_bahaya", "tingkat_risiko", 
       "tindakan_langsung", "tindakan_usulan_pic", "perusahaan_pic",
-      "subcont2", "batas_waktu", "no_whatsapp", "jabatan", "departemen", "nik",
-      "jabatan_pic", "departemen_pic", "no_whatsapp_pic"
+      "subcont2", "batas_waktu", "jabatan", "departemen", "nik",
+      "jabatan_pic", "departemen_pic"
     ];
     
     basicKeys.forEach(key => {
@@ -1135,8 +1134,30 @@ function validateSection2() {
   return validateRequiredFields(ids);
 }
 
+// Sama dengan lib/teks-laporan.js (server menolak dengan aturan yang sama).
+function teksBermakna(s, minHuruf) {
+  const huruf = String(s || "").toLowerCase().replace(/[^a-z]/g, "");
+  return huruf.length >= minHuruf && new Set(huruf).size >= Math.min(4, minHuruf);
+}
+
+// Pesan di bawah field + gaya error (setelah validateRequiredFields membersihkan error lama).
+function tandaiTeksLemah(id, pesan) {
+  const field = document.getElementById(id);
+  if (!field) return true;
+  addFieldError(field);
+  const error = document.createElement("div");
+  error.className = "field-error";
+  error.textContent = pesan;
+  field.closest(".form-group")?.appendChild(error);
+  showAlert();
+  field.closest(".form-group")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  return false;
+}
+
 function validateSection3() {
-  const textValid = validateRequiredFields(["ketidaksesuaian_bahaya", "sub_ketidaksesuaian", "deskripsi_bahaya"]);
+  let textValid = validateRequiredFields(["ketidaksesuaian_bahaya", "sub_ketidaksesuaian", "deskripsi_bahaya"]);
+  if (textValid && !teksBermakna(_val("deskripsi_bahaya"), 15))
+    textValid = tandaiTeksLemah("deskripsi_bahaya", 'Deskripsi terlalu singkat. Jelaskan kondisi yang terlihat (minimal 15 huruf), mis. "Kabel terkelupas di panel listrik office".');
 
   if (selectedBahayaPhotos.length === 0) {
     const fileInput = document.getElementById("upload_foto_bahaya");
@@ -1157,7 +1178,10 @@ function validateSection3() {
 }
 
 function validateSection4() {
-  return validateRequiredFields(["tindakan_langsung", "tindakan_usulan_pic"]);
+  if (!validateRequiredFields(["tindakan_langsung", "tindakan_usulan_pic"])) return false;
+  for (const id of ["tindakan_langsung", "tindakan_usulan_pic"])
+    if (!teksBermakna(_val(id), 5)) return tandaiTeksLemah(id, "Tindakan belum jelas (minimal 5 huruf).");
+  return true;
 }
 
 function validateSection5() {
@@ -1310,7 +1334,6 @@ function getFormData() {
     nik: document.getElementById("nik")?.value || "",
     jabatan: document.getElementById("jabatan")?.value || "",
     departemen: document.getElementById("departemen")?.value || "",
-    no_whatsapp: document.getElementById("no_whatsapp")?.value || "",
 
     tanggal_kejadian: document.getElementById("tanggal_kejadian")?.value || "",
     shift_kejadian: document.getElementById("shift_kejadian")?.value || "",
@@ -1383,6 +1406,19 @@ async function submitForm() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "submitHazardReport", data: data })
       });
+      // Peringatan laporan mirip (foto/deskripsi sudah pernah dikirim): pelapor memutuskan.
+      const awal = await response.clone().json().catch(() => null);
+      if (awal?.status === "warning") {
+        hideLoading();
+        if (!confirm(awal.message + "\n\nTetap kirim laporan ini?")) return;
+        data.konfirmasi_dobel = true;
+        showLoading();
+        response = await fetch(BASE_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "submitHazardReport", data: data })
+        });
+      }
     } catch (fetchError) {
       // Intercept network failure (connection drop) during fetch
       if (typeof OneSapOfflineSync !== "undefined") {
@@ -1437,7 +1473,7 @@ function fillReporterCard() {
   const user = getCurrentUser();
   if (!user) return;
 
-  // Cari record di master untuk ambil subcont & no_wa (fallback ke user object)
+  // Cari record di master untuk ambil subcont (fallback ke user object)
   // NIK dulu — nama hanya cadangan (2026-11-14: dua MURJANI beda perusahaan → laporan Murjani EBL
   // tercatat PT CK karena record pertama yang namanya sama ikut terambil).
   const uNik = String(user.nik || "").trim().toUpperCase(), uNama = String(user.nama || "").trim().toUpperCase();
@@ -1452,7 +1488,6 @@ function fillReporterCard() {
   set("nik"       )(rec["NIK"]         || user.nik        || "");
   set("jabatan"   )(rec["JABATAN"]     || user.jabatan    || "");
   set("departemen")(rec["DEPARTEMEN"]  || user.departemen || "");
-  set("no_whatsapp")(rec["NO WHATSAPP"] || user.no_whatsapp || "");
 
   // Tampilkan card
   const nm = rec["NAMA"] || user.nama || "-";
@@ -1530,10 +1565,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     document.getElementById("btnSubmit")?.addEventListener("click", async () => {
       if (validateSection6()) {
         const confirmed = await showConfirmationDialog();
-        if (confirmed) {
-          await submitForm();
-          clearDraft();
-        }
+        if (confirmed) await submitForm(); // draft dihapus di submitForm hanya bila terkirim
       }
     });
 

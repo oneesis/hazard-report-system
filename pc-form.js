@@ -185,7 +185,6 @@ function autoFillCoachee() {
   const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
   set('jabatan_coachee',   found['JABATAN']);
   set('departemen_coachee',found['DEPARTEMEN']);
-  set('no_wa_coachee',     found['NO WHATSAPP'] || '');
   set('nik_coachee',       found['NIK'] || '');
 }
 
@@ -209,7 +208,6 @@ async function submitPcReport() {
     subcont_coachee:    val('subcont_coachee'),
     jabatan_coachee:    val('jabatan_coachee'),
     departemen_coachee: val('departemen_coachee'),
-    no_wa_coachee:      val('no_wa_coachee'),
     topik_coaching:     val('topik_coaching'),
     judul_coaching:     val('judul_coaching'),
     deskripsi_coaching: val('deskripsi_coaching'),
@@ -235,7 +233,7 @@ async function submitPcReport() {
     _pcClearDraft();
     SubmitResult.show({
       title: 'Personal Contact Tersimpan', id: json.id,
-      message: json.message || 'Notifikasi WA telah dikirim ke coachee.',
+      message: json.message || 'Notifikasi telah dikirim ke coachee.',
       actions: [
         { label: 'Lihat Semua PC', href: 'pc.html', icon: 'fa-list' },
         { label: 'Buat PC Baru', href: 'pc-form.html', icon: 'fa-plus' },
@@ -260,7 +258,7 @@ async function submitPcReport() {
 // ── Draft auto-save PC ────────────────────────────────────────
 const PC_DRAFT_FIELDS = [
   'tgl_pc','lokasi_pc','perusahaan_coachee','subcont_coachee',
-  'nama_coachee','nik_coachee','jabatan_coachee','departemen_coachee','no_wa_coachee',
+  'nama_coachee','nik_coachee','jabatan_coachee','departemen_coachee',
   'topik_coaching','judul_coaching','deskripsi_coaching','komitmen_perbaikan','batas_waktu_pc',
 ];
 

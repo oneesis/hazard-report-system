@@ -289,7 +289,6 @@ function buildStep4() {
         <input type="text" id="departemen_pic" readonly />
       </div>
     </div>
-    <input type="hidden" id="no_wa_pic" />
     <input type="hidden" id="nik_pic" />
 
     <div class="form-section-label" style="margin-top:20px"><i class="fa-solid fa-pen"></i> Pernyataan</div>
@@ -346,7 +345,7 @@ function loadSboNamaPic() {
   if (!sel) return;
 
   // Reset auto-fill
-  ['jabatan_pic','departemen_pic','no_wa_pic','nik_pic'].forEach(id => {
+  ['jabatan_pic','departemen_pic','nik_pic'].forEach(id => {
     const el = document.getElementById(id); if (el) el.value = '';
   });
 
@@ -388,7 +387,6 @@ function autoFillSboPic() {
   const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
   set('jabatan_pic',  found['JABATAN']);
   set('departemen_pic', found['DEPARTEMEN']);
-  set('no_wa_pic',    found['NO WHATSAPP'] || '');
   set('nik_pic',      found['NIK'] || '');
 }
 
@@ -583,7 +581,6 @@ function collectFormData() {
     subcont_pic:        hasFinding ? val('subcont_pic') : '',
     departemen_pic:     hasFinding ? val('departemen_pic') : '',
     jabatan_pic:        hasFinding ? val('jabatan_pic') : '',
-    no_wa_pic:          hasFinding ? val('no_wa_pic') : '',
     pernyataan:         val('pernyataan'),
   };
 }
@@ -625,7 +622,7 @@ async function submitSboForm() {
     const hasFinding = formData.status_observasi === 'ADA_TEMUAN';
     SubmitResult.show({
       title: 'Laporan SBO Terkirim', id: json.id,
-      message: hasFinding ? 'Ada temuan — notifikasi WA dikirim ke PIC.' : 'Observasi dinyatakan aman.',
+      message: hasFinding ? 'Ada temuan — notifikasi dikirim ke PIC.' : 'Observasi dinyatakan aman.',
       actions: [
         { label: 'Lihat Daftar SBO', href: 'sbo.html', icon: 'fa-list' },
         { label: 'Buat Observasi Lagi', href: 'sbo-form.html', icon: 'fa-plus' },
@@ -655,7 +652,7 @@ function _collectDraft() {
   ['tgl_observasi','nama_pekerjaan','lokasi',
    'nama_observee','perusahaan_observee','subcont_observee','jabatan_observee','departemen_observee',
    'deskripsi_temuan','rencana_tindakan','referensi_sop','batas_waktu',
-   'perusahaan_pic','subcont_pic','nama_pic','jabatan_pic','departemen_pic','no_wa_pic','nik_pic',
+   'perusahaan_pic','subcont_pic','nama_pic','jabatan_pic','departemen_pic','nik_pic',
   ].forEach(id => { const el = document.getElementById(id); if (el) fields[id] = el.value; });
 
   const checklist = {};

@@ -599,7 +599,6 @@ function renderQuickStats(reports) {
 function computeActionItems(reports, user) {
   const nik  = String(user?.nik  || '').trim().toLowerCase();
   const nama = String(user?.nama || '').trim().toLowerCase();
-  const wa   = String(user?.no_whatsapp || '').replace(/\D/g, '');
 
   const rencana = [], review = [], closing = [], rejected = [], disputed = [];
   const role = String(user?.role || "").toUpperCase().replace(/s+/g, "_");
@@ -617,8 +616,7 @@ function computeActionItems(reports, user) {
 
     const nikPic  = String(r.nik_pic  || '').trim().toLowerCase();
     const namaPic = String(r.nama_pic || '').trim().toLowerCase();
-    const waPic   = String(r.no_whatsapp_pic || '').replace(/\D/g, '');
-    const asPic   = cocokOrang(nikPic, namaPic, nik, nama) || (!nikPic && wa && waPic && waPic === wa);
+    const asPic   = cocokOrang(nikPic, namaPic, nik, nama);
 
     const nikRep  = String(r.nik  || r.nik_pelapor  || '').trim().toLowerCase();
     const namaRep = String(r.nama || r.nama_pelapor || '').trim().toLowerCase();
