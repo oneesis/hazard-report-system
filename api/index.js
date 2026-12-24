@@ -444,6 +444,14 @@ async function simpanInsiden(sql, recs, sumber) {
 // Butuh env IDENTIC_SPREADSHEET_ID + sheet IdenTic dibagikan (Viewer) ke service account ONE-SAP.
 // ponytail: tarik harian lewat cron-deadline (insiden ±3/bulan); pindah ke dorongan dari IdenTic bila perlu seketika.
 const SUMBER_IDENTIC = 'IdenTic · sinkron otomatis';
+// Sheet IdenTic dibaca dengan service account sister-miner@ (sudah Viewer di sana) lewat env
+// IDENTIC_READER_SA_JSON — service account ONE-SAP sendiri tidak punya akses. Kosong → klien ONE-SAP.
+function sheetsIdentic(cadangan) {
+  const raw = process.env.IDENTIC_READER_SA_JSON;
+  if (!raw) return cadangan;
+  const auth = new (google().auth.GoogleAuth)({ credentials: JSON.parse(raw), scopes: ['https://www.googleapis.com/auth/spreadsheets.readonly'] });
+  return google().sheets({ version: 'v4', auth });
+}
 async function sinkronInsidenIdentic(sql, sheets, { dry = false } = {}) {
   const sheetId = process.env.IDENTIC_SPREADSHEET_ID;
   if (!sheetId) return { lewati: 'IDENTIC_SPREADSHEET_ID belum diisi' };
@@ -803,7 +811,7 @@ async function cronDeteksiDini({ dry = false } = {}) {
   const { sheets } = getClients();
   const hasil = { cuaca: 0, peringatan: [], hujan: null };
   try { hasil.cuaca = await perbaruiCuaca(sql); } catch (e) { hasil.cuacaGalat = e.message; }
-  try { hasil.identic = await sinkronInsidenIdentic(sql, sheets, { dry }); } catch (e) { hasil.identicGalat = e.message; }
+  try { hasil.identic = await sinkronInsidenIdentic(sql, sheetsIdentic(sheets), { dry }); } catch (e) { hasil.identicGalat = e.message; }
   _ddCache.clear();
   const d = await dataDeteksiDini({ role: 'SUPER_ADMIN', perusahaan: '' });
   const roster = await _karyawanRows(sheets);
@@ -4902,4 +4910,6 @@ module.exports.cronRekapMingguan = cronRekapMingguan;
 module.exports.cronDeteksiDini = cronDeteksiDini; // tahap 5: cuaca + peringatan dini (cron-deadline)
 module.exports.simpanLaporanBulanan = simpanLaporanBulanan; // tahap 6 (cron; isi ulang manual)
 module.exports._dataDeteksiDini = dataDeteksiDini;
+// Jalankan sinkron IdenTic → insiden di luar jadwal cron (uji lokal / isi ulang manual).
+module.exports._sinkronInsidenIdentic = ({ dry = false } = {}) => sinkronInsidenIdentic(getSql(), sheetsIdentic(getClients().sheets), { dry });
 module.exports._risikoHazard = _risikoHazard; // dipakai uji lokal (baca saja)
