@@ -24,26 +24,12 @@ function eskLagi(type) {
   renderGroup(...ESK_TARGET[type], _eskData[type], type);
 }
 
-// Super Admin: contoh email rekap Senin dikirim ONE-SAP ke emailnya sendiri (2026-12-25).
-async function kirimContohRekap() {
-  const btn = document.getElementById('btnContohRekap');
-  const pesan = (t, jenis) => (typeof showToast === 'function' ? showToast(t, jenis) : alert(t));
-  btn.disabled = true;
-  try {
-    const res = await fetch('/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'contohRekapMingguan' }) });
-    const j = await res.json();
-    if (j.status !== 'success') throw new Error(j.message || 'Gagal mengirim contoh.');
-    pesan(j.message, 'success');
-  } catch (e) { pesan(e.message, 'error'); } finally { btn.disabled = false; }
-}
-
 async function loadEskalasi() {
   const btn = document.getElementById('btnRefresh');
   if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Memuat...'; }
 
   try {
     const user = getCurrentUser();
-    if (isSuperAdminRole(user?.role)) document.getElementById('btnContohRekap').style.display = '';
     let all = await fetchAllReports();
 
     // ADMIN (bukan SUPER_ADMIN): filter by perusahaan atau sebagai PIC
