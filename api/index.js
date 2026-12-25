@@ -3315,7 +3315,8 @@ const cronKuisST = () => kirimNotifKuisST(getClients().sheets);
 // Rekap mingguan Senin pagi (C5, 2026-12-22) — laporan Hazard/Inspeksi OPEN/PROGRESS: email + push ke tiap PIC,
 // ke Dept Head (atau Section Head bila roster tak punya Dept Head) per departemen PIC, dan ringkasan ke SHE.
 // Kepala departemen juga menerima temuan yang DIBUAT timnya Senin–Minggu lalu (25 Des 2026).
-async function cronRekapMingguan({ dry = false, batasMs = 240000 } = {}) {
+// contohKe: kirim HANYA dua contoh (kepala departemen & PIC dengan laporan terbanyak) ke alamat itu, tidak ke siapa pun lagi.
+async function cronRekapMingguan({ dry = false, batasMs = 240000, contohKe = '' } = {}) {
   const sql = getSql();
   const { sheets } = getClients();
   const mulai = Date.now();
@@ -3369,6 +3370,12 @@ async function cronRekapMingguan({ dry = false, batasMs = 240000 } = {}) {
       subjek: `[ONE-SAP] Rekap mingguan ${d.dep}: ${d.temuan.length} temuan dibuat, ${d.list.length} laporan belum selesai${o ? ` (${o} terlambat)` : ''}`,
       teks: `Halo ${k.nama}, timmu di departemen ${d.dep} (${d.pt}) membuat ${d.temuan.length} temuan Hazard & Inspeksi dalam 7 hari terakhir. Laporan yang masih Open/Progress: ${d.list.length}, ${o} terlambat.`
         + (!d.list.length ? '' : `\n\nPer PIC:\n${perPic(d.list)}\n\nPaling lama terlambat:\n${daftar(d.list, 15)}\n\nMohon bantu dorong PIC di departemenmu untuk menyelesaikannya.`) });
+  }
+  if (contohKe) {
+    const picTerbanyak = r.pic.reduce((a, p, i) => (p.list.length > (r.pic[a]?.list.length || 0) ? i : a), 0);
+    const contoh = [kirim[r.pic.length], r.pic.length ? kirim[picTerbanyak] : null].filter(Boolean); // kirim = semua PIC, lalu kepala (terbanyak dulu)
+    const ok = await Promise.all(contoh.map((k) => _sendMail(contohKe, `[CONTOH] ${k.subjek}`, k.teks, k.url, k.html)));
+    return { contoh: ok.filter(Boolean).length };
   }
   const ringkas = r.departemen.map((d) => `- ${d.pt} ${d.dep}: ${d.temuan.length} temuan dibuat (7 hari), ${d.list.length} belum selesai, ${nTelat(d.list)} terlambat · kepala: ${d.kepala.map((k) => k.nama).join(', ') || 'TIDAK ADA di roster'}`).join('\n');
   const subjekShe = `[ONE-SAP] Rekap mingguan: ${r.total} laporan Open/Progress (${r.telat} terlambat)`;
@@ -4363,6 +4370,15 @@ module.exports = async (req, res) => {
         case 'adminResetPassword':
           result = await adminResetPassword(sheets, authUser, data?.nik, data?.new_password);
           break;
+        case 'contohRekapMingguan': { // Super Admin: contoh email rekap ke emailnya SENDIRI (alamat dari roster, bukan dari klien)
+          if (!isSuperAdmin(authUser.role)) throw Object.assign(new Error('Akses ditolak.'), { httpStatus: 403 });
+          const ke = String((await _karyawanByNik(sheets, authUser.nik))?.EMAIL || '').trim();
+          if (!EMAIL_RE.test(ke)) throw new Error('Akunmu belum punya email terdaftar.');
+          const { contoh } = await cronRekapMingguan({ contohKe: ke });
+          if (!contoh) throw new Error('Contoh tidak terkirim: layanan email belum aktif atau tidak ada laporan.');
+          result = { status: 'success', message: `${contoh} contoh email rekap dikirim ke ${ke}.` };
+          break;
+        }
         case 'proposeChange':
           result = await proposeChange(sheets, authUser, data?.action, data?.payload);
           break;
