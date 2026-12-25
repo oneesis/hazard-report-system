@@ -3314,6 +3314,7 @@ const cronKuisST = () => kirimNotifKuisST(getClients().sheets);
 
 // Rekap mingguan Senin pagi (C5, 2026-12-22) — laporan Hazard/Inspeksi OPEN/PROGRESS: email + push ke tiap PIC,
 // ke Dept Head (atau Section Head bila roster tak punya Dept Head) per departemen PIC, dan ringkasan ke SHE.
+// Kepala departemen juga menerima temuan yang DIBUAT timnya Senin–Minggu lalu (25 Des 2026).
 async function cronRekapMingguan({ dry = false, batasMs = 240000 } = {}) {
   const sql = getSql();
   const { sheets } = getClients();
@@ -3324,15 +3325,25 @@ async function cronRekapMingguan({ dry = false, batasMs = 240000 } = {}) {
     left(coalesce(data->>'deskripsi_bahaya', data->>'temuan_inspeksi', ''), 200) AS "desc",
     (data->>'nik' <> '' AND data->>'nik' = data->>'nik_pic') AS sendiri`;
   const saring = `upper(coalesce(nullif(status_perbaikan, ''), 'OPEN')) IN ('OPEN', 'PROGRESS') AND coalesce(data->'pic_dispute'->>'status', '') <> 'PENDING'`;
-  const [hz, ins, roster] = await Promise.all([
+  const today = todayJakarta();
+  // 7 hari penuh sebelum hari ini, menurut waktu laporan DIKIRIM (bukan tanggal kejadian: input susulan tak terlewat).
+  const akhir = Date.parse(`${today}T00:00:00+07:00`);
+  const rentang = [new Date(akhir - 7 * 864e5).toISOString(), new Date(akhir).toISOString()];
+  const kolomTemuan = `id, status_perbaikan AS status, data->>'nik' AS nik, data->>'nama' AS nama, data->>'nama_pic' AS nama_pic,
+    data->>'departemen' AS dep, data->>'perusahaan' AS pt, data->>'tanggal_kejadian' AS tgl,
+    coalesce(data->>'lokasi_bahaya', data->>'lokasi', '') AS lokasi,
+    left(coalesce(data->>'deskripsi_bahaya', data->>'temuan_inspeksi', ''), 200) AS "desc"`;
+  const saringTemuan = `data->>'timestamp' ~ '^20[0-9]{2}-' AND data->>'timestamp' >= $1 AND data->>'timestamp' < $2`;
+  const [hz, ins, tHz, tIns, roster] = await Promise.all([
     sql(`SELECT ${kolom} FROM hazard_report WHERE ${saring}`, []),
     sql(`SELECT ${kolom}, jenis FROM inspection_report WHERE ${saring}`, []),
+    sql(`SELECT ${kolomTemuan} FROM hazard_report WHERE ${saringTemuan}`, rentang),
+    sql(`SELECT ${kolomTemuan}, jenis FROM inspection_report WHERE ${saringTemuan}`, rentang),
     _karyawanRows(sheets),
   ]);
-  const today = todayJakarta();
-  const r = rencanakanRekap([...hz, ...ins], roster, today);
+  const r = rencanakanRekap([...hz, ...ins], roster, today, [...tHz, ...tIns]);
   if (dry) return { dry: true, total: r.total, telat: r.telat, pic: r.pic.length,
-    departemen: r.departemen.map((d) => ({ dep: `${d.pt} ${d.dep}`, n: d.list.length, kepala: d.kepala.map((k) => k.nama).join(', ') || '-' })) };
+    departemen: r.departemen.map((d) => ({ dep: `${d.pt} ${d.dep}`, n: d.list.length, temuan: d.temuan.length, kepala: d.kepala.map((k) => k.nama).join(', ') || '-' })) };
 
   const APP = 'https://sap-ebl.vercel.app';
   const baris = (l) => `- ${l.id} · ${l.lokasi || '-'} · ${l.telat ? `terlambat ${l.telat} hari` : `batas ${String(l.batas || '-').slice(0, 10)}`} · ${l.langkah}`;
@@ -3355,11 +3366,11 @@ async function cronRekapMingguan({ dry = false, batasMs = 240000 } = {}) {
   for (const d of r.departemen) {
     const o = nTelat(d.list);
     for (const k of d.kepala) kirim.push({ orang: { nik: k.nik, nama: k.nama }, url: `${APP}/index-home.html`, html: htmlEmailKepala({ ...d, nama: k.nama }, APP),
-      subjek: `[ONE-SAP] Rekap mingguan ${d.dep}: ${d.list.length} laporan belum selesai${o ? ` (${o} terlambat)` : ''}`,
-      teks: `Halo ${k.nama}, laporan Hazard & Inspeksi di departemen ${d.dep} (${d.pt}) yang masih Open/Progress: ${d.list.length} laporan, ${o} terlambat.\n\n`
-        + `Per PIC:\n${perPic(d.list)}\n\nPaling lama terlambat:\n${daftar(d.list, 15)}\n\nMohon bantu dorong PIC di departemenmu untuk menyelesaikannya.` });
+      subjek: `[ONE-SAP] Rekap mingguan ${d.dep}: ${d.temuan.length} temuan dibuat, ${d.list.length} laporan belum selesai${o ? ` (${o} terlambat)` : ''}`,
+      teks: `Halo ${k.nama}, timmu di departemen ${d.dep} (${d.pt}) membuat ${d.temuan.length} temuan Hazard & Inspeksi dalam 7 hari terakhir. Laporan yang masih Open/Progress: ${d.list.length}, ${o} terlambat.`
+        + (!d.list.length ? '' : `\n\nPer PIC:\n${perPic(d.list)}\n\nPaling lama terlambat:\n${daftar(d.list, 15)}\n\nMohon bantu dorong PIC di departemenmu untuk menyelesaikannya.`) });
   }
-  const ringkas = r.departemen.map((d) => `- ${d.pt} ${d.dep}: ${d.list.length} laporan, ${nTelat(d.list)} terlambat · kepala: ${d.kepala.map((k) => k.nama).join(', ') || 'TIDAK ADA di roster'}`).join('\n');
+  const ringkas = r.departemen.map((d) => `- ${d.pt} ${d.dep}: ${d.temuan.length} temuan dibuat (7 hari), ${d.list.length} belum selesai, ${nTelat(d.list)} terlambat · kepala: ${d.kepala.map((k) => k.nama).join(', ') || 'TIDAK ADA di roster'}`).join('\n');
   const subjekShe = `[ONE-SAP] Rekap mingguan: ${r.total} laporan Open/Progress (${r.telat} terlambat)`;
   const teksShe = `Rekap per departemen PIC (dikirim juga ke tiap PIC dan kepala departemennya):\n\n${ringkas}`;
   const sheHead = roster.find((x) => String(x.DEPARTEMEN || '').trim().toUpperCase() === 'SHE' && /SECTION HEAD/i.test(x.JABATAN || '') && String(x.ROLE || '').toUpperCase() !== 'DELETED');
